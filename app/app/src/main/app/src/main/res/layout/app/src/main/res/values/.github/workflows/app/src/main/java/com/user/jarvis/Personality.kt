@@ -1,7 +1,14 @@
 package com.user.jarvis
 
+/**
+ * Everything about how Jarvis "sounds" lives here as plain text (the system prompt),
+ * not in code logic. Change the text below to reshape the character — no need to
+ * touch the LLM wrapper or any other file.
+ */
 object Personality {
 
+    // Flip this (or wire it to a voice command / settings toggle in MainActivity)
+    // to switch between a polite and a "rough" conversational style.
     var rudeModeEnabled: Boolean = false
 
     fun systemPrompt(): String {
