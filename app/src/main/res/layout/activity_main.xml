@@ -38,13 +38,12 @@
         app:layout_constraintEnd_toEndOf="parent"
         android:layout_marginBottom="48dp" />
 
-    <Button
-        android:id="@+id/micButton"
-        android:layout_width="140dp"
-        android:layout_height="140dp"
-        android:text="🎤"
-        android:textSize="36sp"
-        android:background="@drawable/mic_button_background"
+    <com.user.jarvis.ParticleSphereView
+        android:id="@+id/sphereView"
+        android:layout_width="260dp"
+        android:layout_height="260dp"
+        android:clickable="true"
+        android:focusable="true"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
