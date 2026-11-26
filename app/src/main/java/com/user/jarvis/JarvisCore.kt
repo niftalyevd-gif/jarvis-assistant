@@ -64,6 +64,7 @@ object JarvisCore {
             startLlmAsync(appContext, targetFile.absolutePath)
         }
     }
+
     private fun startLlmAsync(appContext: Context, path: String) {
         val manager = LlmInferenceManager(appContext, path)
         llm = manager
@@ -106,6 +107,7 @@ object JarvisCore {
                 }
                 replyAndSpeak(msg)
             }
+
             lower.startsWith("закрой") || lower.startsWith("сверни") || lower.contains("на рабочий стол") || lower.contains("выключись") -> {
                 val ctx = appContextRef
                 if (lower.contains("джарвис") || lower.contains("выключись")) {
@@ -130,13 +132,29 @@ object JarvisCore {
             }
 
             else -> {
-                val baseReply = OfflineDialogEngine.generateReply(trimmed)
-                val finalReply = if (interrupted) {
-                    "${OfflineDialogEngine.getInterruptPhrase()} $baseReply"
+                if (GameRouter.isGameTurn(trimmed)) {
+                    // Игры (морской бой, загадки, спор) ведёт старый движок
+                    val baseReply = OfflineDialogEngine.generateReply(trimmed)
+                    val finalReply = if (interrupted) {
+                        "${OfflineDialogEngine.getInterruptPhrase()} $baseReply"
+                    } else {
+                        baseReply
+                    }
+                    replyAndSpeak(finalReply)
                 } else {
-                    baseReply
+                    // Обычный разговор ведёт Gemma; если она не готова, запасной движок
+                    updateStatus("Думаю...")
+                    scope.launch {
+                        val llmReply = llm?.reply(trimmed)
+                        val baseReply = llmReply ?: OfflineDialogEngine.generateReply(trimmed)
+                        val finalReply = if (interrupted) {
+                            "${OfflineDialogEngine.getInterruptPhrase()} $baseReply"
+                        } else {
+                            baseReply
+                        }
+                        replyAndSpeak(finalReply)
+                    }
                 }
-                replyAndSpeak(finalReply)
             }
         }
     }
