@@ -145,7 +145,17 @@ object JarvisCore {
                     // Обычный разговор ведёт Gemma; если она не готова, запасной движок
                     updateStatus("Думаю...")
                     scope.launch {
-                        val llmReply = llm?.reply(trimmed)
+                        val manager = llm
+                        val llmReply = manager?.reply(trimmed)
+                        if (llmReply == null) {
+                            // ВРЕМЕННАЯ диагностика: показываем, почему Gemma не ответила
+                            val why = if (manager == null) {
+                                "модель не подключена (файл jarvis.task не найден или не скопирован)"
+                            } else {
+                                manager.lastError
+                            }
+                            mainHandler.post { onChatReply?.invoke("[диагностика] Gemma не ответила: $why") }
+                        }
                         val baseReply = llmReply ?: OfflineDialogEngine.generateReply(trimmed)
                         val finalReply = if (interrupted) {
                             "${OfflineDialogEngine.getInterruptPhrase()} $baseReply"
