@@ -76,16 +76,15 @@ object JarvisCore {
         updateStatus("Джарвис готов")
 
         val targetFile = ModelFileManager.modelFile(appContext)
+        val hasAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
-        // Модель уже скопирована в память приложения: просто запускаем
-        if (ModelFileManager.modelReady(appContext)) {
-            if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
-            return
-        }
-
-        // Без доступа ко всем файлам приложение не видит jarvis.task в Загрузках
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            if (context is Activity) askAllFilesAccess(appContext)
+        // Нет доступа к файлам: используем то, что уже скопировано, или просим разрешение
+        if (!hasAccess) {
+            if (ModelFileManager.modelReady(appContext)) {
+                if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
+            } else if (context is Activity) {
+                askAllFilesAccess(appContext)
+            }
             return
         }
 
@@ -93,23 +92,47 @@ object JarvisCore {
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "jarvis.task"
         )
+        val sourceOk = downloadsModel.exists() && downloadsModel.length() > 100_000_000L
 
-        if (downloadsModel.exists() && downloadsModel.length() > 100_000_000L) {
-            if (copying) return
-            copying = true
-            scope.launch(Dispatchers.IO) {
-                try {
-                    updateStatus("Подключаю jarvis.task (копирую, подожди пару минут)...")
-                    downloadsModel.copyTo(targetFile, overwrite = true)
-                    startLlmAsync(appContext, targetFile.absolutePath)
-                } catch (e: Exception) {
-                    updateStatus("Ошибка копирования модели: ${e.message}")
-                } finally {
-                    copying = false
-                }
+        if (!sourceOk) {
+            if (ModelFileManager.modelReady(appContext)) {
+                if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
+            } else {
+                updateStatus("Файл jarvis.task не найден в папке Загрузки")
             }
-        } else {
-            updateStatus("Файл jarvis.task не найден в папке Загрузки")
+            return
+        }
+
+        // Копия полная, если размер совпадает с оригиналом
+        val alreadyCopied = targetFile.exists() && targetFile.length() == downloadsModel.length()
+        if (alreadyCopied) {
+            if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
+            return
+        }
+
+        if (copying) return
+        copying = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                updateStatus("Копирую jarvis.task, не закрывай приложение (пара минут)...")
+                targetFile.parentFile?.mkdirs()
+                if (targetFile.exists()) targetFile.delete()
+                val tmp = File(targetFile.parentFile ?: appContext.filesDir, targetFile.name + ".part")
+                downloadsModel.copyTo(tmp, overwrite = true)
+                if (tmp.length() != downloadsModel.length()) {
+                    tmp.delete()
+                    throw Exception("размер копии не совпал с оригиналом")
+                }
+                if (!tmp.renameTo(targetFile)) {
+                    tmp.copyTo(targetFile, overwrite = true)
+                    tmp.delete()
+                }
+                startLlmAsync(appContext, targetFile.absolutePath)
+            } catch (e: Exception) {
+                updateStatus("Ошибка копирования модели: ${e.message}")
+            } finally {
+                copying = false
+            }
         }
     }
 
