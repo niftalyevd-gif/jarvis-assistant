@@ -29,7 +29,12 @@ class LlmInferenceManager(
         try {
             val engine = llmInference
             if (engine != null) {
-                val prompt = Personality.buildPrompt(userText)
+                val style = if (Personality.rudeModeEnabled) {
+                    "Отвечай дерзко, с сарказмом и кратко по-русски."
+                } else {
+                    "Ты Джарвис, вежливый и умный помощник. Отвечай кратко по-русски."
+                }
+                val prompt = "$style\nПользователь: $userText\nДжарвис:"
                 val reply = engine.generateResponse(prompt)
                 if (!reply.isNullOrBlank()) {
                     return@withContext reply.trim()
