@@ -1,0 +1,7 @@
+<resources>
+    <color name="background_black">#FF000000</color>
+    <color name="neon_cyan">#FF00E5FF</color>
+    <color name="neon_cyan_dim">#6600E5FF</color>
+    <color name="neon_cyan_faint">#2200E5FF</color>
+    <color name="text_white">#FFE8FFFF</color>
+</resources>
