@@ -2,51 +2,48 @@ package com.user.jarvis
 
 import android.content.Context
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
-import com.google.mediapipe.tasks.genai.llminference.LlmInference.LlmInferenceOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Wraps the offline LLM. Put a converted .task model file (see README.md for
- * where to get one — e.g. Gemma 2 2B or Qwen2 1.5B) at:
- *   /data/local/tmp/llm/model.task
- * or bundle it in assets if you prefer (bigger APK, no manual copy step).
- */
-class LlmInferenceManager(context: Context, private val modelPath: String) {
+class LlmInferenceManager(
+    private val context: Context,
+    private val modelPath: String
+) {
+    private var llmInference: LlmInference? = null
 
-    private val llmInference: LlmInference by lazy {
-        val options = LlmInferenceOptions.builder()
-            .setModelPath(modelPath)
-            .setMaxTokens(512)
-            .setTopK(40)
-            .setTemperature(0.8f)
-            .build()
-        LlmInference.createFromOptions(context, options)
-    }
-
-    private val history = StringBuilder()
-
-    /** Resets conversation memory (call this if you add a "забудь всё" voice command). */
-    fun resetConversation() {
-        history.clear()
-    }
-
-    suspend fun respond(userText: String): String = withContext(Dispatchers.Default) {
-        history.append("Пользователь: ").append(userText).append("\n")
-
-        val prompt = buildString {
-            append(Personality.systemPrompt())
-            append("\n\n--- Диалог ---\n")
-            append(history)
-            append("Джарвис:")
+    init {
+        try {
+            val options = LlmInference.LlmInferenceOptions.builder()
+                .setModelPath(modelPath)
+                .setMaxTokens(256)
+                .setTopK(40)
+                .setTemperature(0.7f)
+                .build()
+            llmInference = LlmInference.createFromOptions(context, options)
+        } catch (_: Throwable) {
+            llmInference = null
         }
+    }
 
-        val result = llmInference.generateResponse(prompt)
-        history.append("Джарвис: ").append(result).append("\n")
-        result
+    suspend fun respond(userText: String): String = withContext(Dispatchers.IO) {
+        try {
+            val engine = llmInference
+            if (engine != null) {
+                val prompt = Personality.buildPrompt(userText)
+                val reply = engine.generateResponse(prompt)
+                if (!reply.isNullOrBlank()) {
+                    return@withContext reply.trim()
+                }
+            }
+            "Офлайн-модель не загружена или несовместима с процессором. Выберите файл cpu-int4.task."
+        } catch (e: Throwable) {
+            "Ошибка офлайн-модели: ${e.message}"
+        }
     }
 
     fun close() {
-        llmInference.close()
+        try {
+            llmInference?.close()
+        } catch (_: Throwable) {}
     }
 }
