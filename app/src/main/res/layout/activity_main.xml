@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://android.com"
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://android.com"
     xmlns:app="http://android.com"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -20,7 +21,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         android:layout_marginTop="48dp" />
 
-    <androidx.appcompat.widget.AppCompatButton
+    <Button
         android:id="@+id/selectModelButton"
         android:layout_width="wrap_content"
         android:layout_height="44dp"
@@ -30,12 +31,13 @@
         android:fontFamily="monospace"
         android:paddingHorizontal="24dp"
         android:background="@drawable/outline_button_background"
+        app:backgroundTint="@null"
         app:layout_constraintTop_toBottomOf="@id/statusText"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         android:layout_marginTop="16dp" />
 
-    <androidx.appcompat.widget.AppCompatButton
+    <Button
         android:id="@+id/backgroundModeButton"
         android:layout_width="wrap_content"
         android:layout_height="44dp"
@@ -45,12 +47,13 @@
         android:fontFamily="monospace"
         android:paddingHorizontal="24dp"
         android:background="@drawable/outline_button_background"
+        app:backgroundTint="@null"
         app:layout_constraintTop_toBottomOf="@id/selectModelButton"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         android:layout_marginTop="12dp" />
 
-    <androidx.appcompat.widget.AppCompatButton
+    <Button
         android:id="@+id/editPhotoButton"
         android:layout_width="wrap_content"
         android:layout_height="44dp"
@@ -60,6 +63,7 @@
         android:fontFamily="monospace"
         android:paddingHorizontal="24dp"
         android:background="@drawable/outline_button_background"
+        app:backgroundTint="@null"
         app:layout_constraintTop_toBottomOf="@id/backgroundModeButton"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
