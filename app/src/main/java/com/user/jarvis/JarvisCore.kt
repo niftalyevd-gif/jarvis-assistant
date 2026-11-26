@@ -1,10 +1,14 @@
 package com.user.jarvis
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +31,9 @@ object JarvisCore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var permissionAsked = false
+    private var copying = false
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -39,6 +46,27 @@ object JarvisCore {
         mainHandler.post { onStatusUpdate?.invoke(text) }
     }
 
+    private fun askAllFilesAccess(context: Context) {
+        if (permissionAsked) return
+        permissionAsked = true
+        try {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+            }
+        }
+        updateStatus("Включи «Доступ ко всем файлам» и перезапусти приложение")
+    }
+
     fun init(context: Context) {
         val appContext = context.applicationContext
         appContextRef = appContext
@@ -47,21 +75,41 @@ object JarvisCore {
 
         updateStatus("Джарвис готов")
 
-        val downloadsModel = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "jarvis.task")
         val targetFile = ModelFileManager.modelFile(appContext)
 
-        if (!ModelFileManager.modelReady(appContext) && downloadsModel.exists() && downloadsModel.length() > 100_000_000L) {
+        // Модель уже скопирована в память приложения: просто запускаем
+        if (ModelFileManager.modelReady(appContext)) {
+            if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
+            return
+        }
+
+        // Без доступа ко всем файлам приложение не видит jarvis.task в Загрузках
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            if (context is Activity) askAllFilesAccess(appContext)
+            return
+        }
+
+        val downloadsModel = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "jarvis.task"
+        )
+
+        if (downloadsModel.exists() && downloadsModel.length() > 100_000_000L) {
+            if (copying) return
+            copying = true
             scope.launch(Dispatchers.IO) {
                 try {
-                    updateStatus("Подключаю jarvis.task...")
+                    updateStatus("Подключаю jarvis.task (копирую, подожди пару минут)...")
                     downloadsModel.copyTo(targetFile, overwrite = true)
                     startLlmAsync(appContext, targetFile.absolutePath)
-                } catch (_: Exception) {
-                    updateStatus("Джарвис готов")
+                } catch (e: Exception) {
+                    updateStatus("Ошибка копирования модели: ${e.message}")
+                } finally {
+                    copying = false
                 }
             }
-        } else if (llm == null && ModelFileManager.modelReady(appContext)) {
-            startLlmAsync(appContext, targetFile.absolutePath)
+        } else {
+            updateStatus("Файл jarvis.task не найден в папке Загрузки")
         }
     }
 
@@ -150,7 +198,7 @@ object JarvisCore {
                         if (llmReply == null) {
                             // ВРЕМЕННАЯ диагностика: показываем, почему Gemma не ответила
                             val why = if (manager == null) {
-                                "модель не подключена (файл jarvis.task не найден или не скопирован)"
+                                "модель не подключена (jarvis.task ещё не скопирован, смотри статус вверху)"
                             } else {
                                 manager.lastError
                             }
