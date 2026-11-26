@@ -5,13 +5,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
-/**
- * Single shared instance of the model/voice/launcher stack, used by both
- * MainActivity (when the app is open) and JarvisListeningService (when it's
- * running in the background) — so the model is only ever loaded into memory
- * once, no matter which of the two triggered a command.
- */
 object JarvisCore {
 
     var llm: LlmInferenceManager? = null
@@ -19,15 +18,13 @@ object JarvisCore {
 
     private var tts: TextToSpeechManager? = null
     private var appLauncher: AppLauncher? = null
-
-    private val webSearch = WebSearchManager(
-        apiEndpoint = "https://your-search-api.example.com/search",
-        apiKey = "YOUR_API_KEY"
-    )
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** Optional hook for whichever screen is currently visible to reflect status. */
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+
     var onStatusUpdate: ((String) -> Unit)? = null
 
     fun init(context: Context) {
@@ -47,38 +44,71 @@ object JarvisCore {
         when {
             lower.contains("включи грубый режим") -> {
                 Personality.rudeModeEnabled = true
-                tts?.speak("Ладно, без цензуры так без цензуры.")
+                val msg = "Ладно, без цензуры так без цензуры."
+                onStatusUpdate?.invoke(msg)
+                tts?.speak(msg)
             }
 
             lower.contains("включи вежливый режим") -> {
                 Personality.rudeModeEnabled = false
-                tts?.speak("Хорошо, веду себя прилично.")
+                val msg = "Хорошо, веду себя прилично."
+                onStatusUpdate?.invoke(msg)
+                tts?.speak(msg)
             }
 
-            lower.startsWith("открой ") -> {
-                val appName = trimmed.removePrefix("открой ").trim()
+            lower.startsWith("открой ") || lower.startsWith("запусти ") -> {
+                val appName = trimmed.replace(Regex("(?i)^(открой|запусти)\\s+"), "").trim()
                 val opened = appLauncher?.openApp(appName) ?: false
-                tts?.speak(if (opened) "Открываю $appName" else "Не нашёл приложение \"$appName\"")
+                val msg = if (opened) "Открываю $appName" else "Не нашёл приложение $appName"
+                onStatusUpdate?.invoke(msg)
+                tts?.speak(msg)
             }
 
-            lower.startsWith("найди в интернете") || lower.startsWith("поищи в интернете") -> {
-                val query = trimmed.substringAfter("интернете").trim()
+            lower.contains("в интернете") || lower.startsWith("поищи ") || lower.startsWith("найди ") || lower.startsWith("спроси у сети") -> {
+                onStatusUpdate?.invoke("Ищу ответ в интернете...")
                 scope.launch {
-                    val result = webSearch.search(query)
-                    tts?.speak(result)
+                    val answer = askOnlineAi(trimmed)
+                    onStatusUpdate?.invoke(answer)
+                    tts?.speak(answer)
                 }
             }
 
             else -> {
                 val activeLlm = llm ?: run {
-                    tts?.speak("Сначала выбери файл модели в приложении.")
+                    val msg = "Сначала выбери офлайн-модель cpu-int4.task или скажи «найди в интернете...»"
+                    onStatusUpdate?.invoke(msg)
+                    tts?.speak(msg)
                     return
                 }
+                onStatusUpdate?.invoke("Думаю офлайн...")
                 scope.launch {
                     val reply = activeLlm.respond(trimmed)
+                    onStatusUpdate?.invoke(reply)
                     tts?.speak(reply)
                 }
             }
+        }
+    }
+
+    private suspend fun askOnlineAi(query: String): String = withContext(Dispatchers.IO) {
+        try {
+            val cleanQuery = query.replace(Regex("(?i)(найди в интернете|поищи в интернете|спроси в интернете|ответь через интернет)"), "").trim()
+            val prompt = "Ты голосовой помощник Джарвис. Ответь кратко и точно по-русски (1-2 предложения): $cleanQuery"
+            val encoded = URLEncoder.encode(prompt, "UTF-8")
+            val url = "https://text.pollinations.ai"
+
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .get()
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string()?.trim()
+                if (response.isSuccessful && !body.isNullOrBlank()) body else "Не удалось получить ответ из сети."
+            }
+        } catch (e: Exception) {
+            "Нет подключения к интернету: ${e.message}"
         }
     }
 }
