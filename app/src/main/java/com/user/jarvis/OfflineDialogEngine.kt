@@ -3,8 +3,8 @@ package com.user.jarvis
 object OfflineDialogEngine {
 
     private val recentReplies = ArrayDeque<String>()
-    private var mode: String = "chat"
-    private var lastTopic: String = ""
+     var mode: String = "chat"
+     var lastTopic: String = ""
 
     private val aiShips = mutableSetOf<String>()
     private val userShots = mutableSetOf<String>()
