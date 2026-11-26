@@ -25,7 +25,7 @@ object ImageEditorManager {
 
     // Бесплатный токен Hugging Face (можно получить за 1 минуту на huggingface.co -> Settings -> Access Tokens)
     // Нужен для редактирования вашего фото (замена фона / одежды).
-    private const val HF_FREE_TOKEN = ""
+    private const val HF_FREE_TOKEN = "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"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
