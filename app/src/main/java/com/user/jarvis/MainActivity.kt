@@ -3,7 +3,6 @@ package com.user.jarvis
 import android.Manifest
 import android.net.Uri
 import android.os.Bundle
-import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,14 +18,13 @@ class MainActivity : AppCompatActivity() {
     private var llm: LlmInferenceManager? = null
     private lateinit var appLauncher: AppLauncher
     private lateinit var statusText: TextView
+    private lateinit var sphere: ParticleSphereView
 
-    // Fill in your own search API details here (see WebSearchManager.kt)
     private val webSearch = WebSearchManager(
         apiEndpoint = "https://your-search-api.example.com/search",
         apiKey = "YOUR_API_KEY"
     )
 
-    // System file picker — lets the user grab model.task straight from Downloads
     private val pickModelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         statusText.text = "Копирую файл модели..."
@@ -46,6 +44,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         statusText = findViewById(R.id.statusText)
+        sphere = findViewById(R.id.sphereView)
 
         ActivityCompat.requestPermissions(
             this, arrayOf(Manifest.permission.RECORD_AUDIO), 1
@@ -56,21 +55,25 @@ class MainActivity : AppCompatActivity() {
 
         voice = VoiceRecognitionManager(
             context = this,
-            onResult = { heard -> handleCommand(heard) },
-            onError = { }
+            onResult = { heard ->
+                sphere.setListening(false)
+                handleCommand(heard)
+            },
+            onError = { sphere.setListening(false) },
+            onRmsLevel = { level -> sphere.pulse(level) }
         )
 
-        findViewById<Button>(R.id.micButton).setOnClickListener {
+        sphere.setOnClickListener {
             if (llm == null) {
                 Toast.makeText(this, "Сначала выбери файл модели", Toast.LENGTH_SHORT).show()
             } else {
                 statusText.text = "Слушаю..."
+                sphere.setListening(true)
                 voice.startListening()
             }
         }
 
-        findViewById<Button>(R.id.selectModelButton).setOnClickListener {
-            // "*/*" because .task files aren't a registered MIME type on most phones
+        findViewById<android.widget.Button>(R.id.selectModelButton).setOnClickListener {
             pickModelFile.launch(arrayOf("*/*"))
         }
 
