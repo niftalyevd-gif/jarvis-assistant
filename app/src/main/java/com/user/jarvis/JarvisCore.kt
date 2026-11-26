@@ -1,6 +1,7 @@
 package com.user.jarvis
 
 import android.content.Context
+import android.content.Intent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +17,7 @@ object JarvisCore {
     var llm: LlmInferenceManager? = null
         private set
 
+    private var appContextRef: Context? = null
     private var tts: TextToSpeechManager? = null
     private var appLauncher: AppLauncher? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -29,9 +31,26 @@ object JarvisCore {
 
     fun init(context: Context) {
         val appContext = context.applicationContext
+        appContextRef = appContext
         if (tts == null) tts = TextToSpeechManager(appContext)
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
         if (llm == null && ModelFileManager.modelReady(appContext)) {
+            val manager = LlmInferenceManager(appContext, ModelFileManager.modelFile(appContext).absolutePath)
+            llm = manager
+            scope.launch {
+                onStatusUpdate?.invoke("Загружаю офлайн-модель в память...")
+                manager.initAsync()
+                onStatusUpdate?.invoke("Офлайн-модель готова!")
+            }
+        }
+    }
+
+    fun reloadModel(context: Context) {
+        val appContext = context.applicationContext
+        appContextRef = appContext
+        llm?.close()
+        llm = null
+        if (ModelFileManager.modelReady(appContext)) {
             val manager = LlmInferenceManager(appContext, ModelFileManager.modelFile(appContext).absolutePath)
             llm = manager
             scope.launch {
@@ -70,6 +89,25 @@ object JarvisCore {
                 tts?.speak(msg)
             }
 
+            lower.startsWith("закрой") || lower.startsWith("сверни") || lower.contains("на рабочий стол") || lower.contains("выключись") -> {
+                val ctx = appContextRef
+                if (lower.contains("джарвис") || lower.contains("выключись")) {
+                    val msg = "Отключаюсь, сэр."
+                    onStatusUpdate?.invoke(msg)
+                    tts?.speak(msg)
+                    ctx?.stopService(Intent(ctx, JarvisListeningService::class.java))
+                } else {
+                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    ctx?.startActivity(homeIntent)
+                    val msg = "Сворачиваю на главный экран, сэр."
+                    onStatusUpdate?.invoke(msg)
+                    tts?.speak(msg)
+                }
+            }
+
             lower.contains("в интернете") || lower.startsWith("поищи ") || lower.startsWith("найди ") || lower.startsWith("спроси у сети") -> {
                 onStatusUpdate?.invoke("Ищу ответ в интернете...")
                 scope.launch {
@@ -80,19 +118,35 @@ object JarvisCore {
             }
 
             else -> {
-                val activeLlm = llm ?: run {
-                    val msg = "Сначала выбери офлайн-модель cpu-int4.task или скажи «найди в интернете...»"
-                    onStatusUpdate?.invoke(msg)
-                    tts?.speak(msg)
-                    return
-                }
-                onStatusUpdate?.invoke("Думаю офлайн...")
+                val activeLlm = llm
+                onStatusUpdate?.invoke("Думаю...")
                 scope.launch {
-                    val reply = activeLlm.respond(trimmed)
+                    val reply = if (activeLlm != null) {
+                        val localReply = activeLlm.respond(trimmed)
+                        // Если файл модели повреждён, не пугаем ошибкой MediaPipe, а пробуем ответить
+                        if (localReply.startsWith("Ошибка модели:") || localReply.startsWith("Модель ещё")) {
+                            offlineSmartReply(trimmed)
+                        } else {
+                            localReply
+                        }
+                    } else {
+                        offlineSmartReply(trimmed)
+                    }
                     onStatusUpdate?.invoke(reply)
                     tts?.speak(reply)
                 }
             }
+        }
+    }
+
+    private fun offlineSmartReply(text: String): String {
+        val lower = text.lowercase()
+        return when {
+            lower.contains("как дела") -> "Все системы в норме, сэр. Готов к работе."
+            lower.contains("привет") || lower.contains("здравствуй") -> "Приветствую, сэр. Чем могу помочь?"
+            lower.contains("кто ты") -> "Я Джарвис, ваш голосовой ассистент."
+            lower.contains("спасибо") -> "Всегда к вашим услугам, сэр."
+            else -> "Для свободного общения офлайн выберите целый файл gemma-2b-it-cpu-int4.task, либо скажите «найди в интернете»."
         }
     }
 
