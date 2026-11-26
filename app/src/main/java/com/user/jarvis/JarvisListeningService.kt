@@ -1,6 +1,5 @@
 package com.user.jarvis
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -11,23 +10,17 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 
-/**
- * Runs as a foreground service so Android allows it ongoing mic access.
- * Loops short listening sessions; whenever the recognized text contains
- * the wake word "джарвис" (or "jarvis"), whatever comes after it is sent
- * to JarvisCore as a command. This is an approximation of "always
- * listening" — real wake-word engines use specialized always-on audio
- * detection that a plain app can't do; this restarts a normal recognizer
- * session repeatedly instead.
- */
 class JarvisListeningService : Service() {
 
     private lateinit var voice: VoiceRecognitionManager
     private var running = false
+    private var awaitingCommandAfterWake = false
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val wakeWords = listOf("джарвис", "jarvis")
+
+    private val wakeWords = listOf(
+        "джарвис", "джарвиса", "jarvis", "джарвез", "джарв", "сервис"
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -49,23 +42,39 @@ class JarvisListeningService : Service() {
     }
 
     private fun startListeningLoop() {
-        if (running) voice.startListening()
+        if (running) {
+            try {
+                voice.startListening()
+            } catch (_: Exception) {
+                restartListening()
+            }
+        }
     }
 
     private fun restartListening() {
         if (!running) return
-        mainHandler.postDelayed({ startListeningLoop() }, 400)
+        mainHandler.postDelayed({ startListeningLoop() }, 50)
     }
 
     private fun onHeard(text: String) {
-        val lower = text.lowercase()
+        val lower = text.lowercase().trim()
         val wake = wakeWords.firstOrNull { lower.contains(it) }
+
         if (wake != null) {
-            val command = lower.substringAfter(wake).trim()
+            val command = lower.substringAfter(wake).trim().trimStart(',', '.', '!', '?').trim()
             if (command.isNotEmpty()) {
+                awaitingCommandAfterWake = false
                 JarvisCore.handleCommand(command)
+            } else {
+                // Пользователь сказал просто «Джарвис» — откликаемся и ждём следующую фразу!
+                awaitingCommandAfterWake = true
+                JarvisCore.speakQuick("Да, сэр?")
             }
+        } else if (awaitingCommandAfterWake && lower.isNotEmpty()) {
+            awaitingCommandAfterWake = false
+            JarvisCore.handleCommand(lower)
         }
+
         restartListening()
     }
 
@@ -73,21 +82,25 @@ class JarvisListeningService : Service() {
         val channelId = "jarvis_listening"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                channelId, "Jarvis слушает", NotificationManager.IMPORTANCE_LOW
+                channelId,
+                "Джарвис слушает",
+                NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
 
-        val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Jarvis слушает")
-            .setContentText("Скажи «Джарвис», чтобы дать команду")
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("Джарвис активен")
+            .setContentText("Скажите «Джарвис» в любой момент")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .build()
 
-        ServiceCompat.startForeground(
-            this, 1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_MICROPHONE)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     override fun onDestroy() {
@@ -98,3 +111,4 @@ class JarvisListeningService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
+
