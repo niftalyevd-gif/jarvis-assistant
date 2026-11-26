@@ -10,8 +10,9 @@ class LlmInferenceManager(
     private val modelPath: String
 ) {
     private var llmInference: LlmInference? = null
+    private var lastError: String = "Модель ещё инициализируется..."
 
-    init {
+    suspend fun initAsync() = withContext(Dispatchers.IO) {
         try {
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
@@ -20,8 +21,9 @@ class LlmInferenceManager(
                 .setTemperature(0.7f)
                 .build()
             llmInference = LlmInference.createFromOptions(context, options)
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             llmInference = null
+            lastError = "Ошибка модели: ${e.javaClass.simpleName} — ${e.message}"
         }
     }
 
@@ -40,9 +42,9 @@ class LlmInferenceManager(
                     return@withContext reply.trim()
                 }
             }
-            "Офлайн-модель не загружена или несовместима с процессором. Выберите файл cpu-int4.task."
+            lastError
         } catch (e: Throwable) {
-            "Ошибка офлайн-модели: ${e.message}"
+            "Сбой генерации: ${e.message}"
         }
     }
 
@@ -52,3 +54,4 @@ class LlmInferenceManager(
         } catch (_: Throwable) {}
     }
 }
+
