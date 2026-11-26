@@ -22,6 +22,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var sphere: ParticleSphereView
     private var isListening = false
     private var backgroundModeOn = false
+        private var pendingPhotoInstruction: String = "change background to modern futuristic city"
+
+    private val pickPhotoToEdit = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        statusText.text = "Обрабатываю фото в облаке..."
+        lifecycleScope.launch {
+            val result = ImageEditorManager.editUserPhoto(this@MainActivity, uri, pendingPhotoInstruction)
+            result.onSuccess { savedUri ->
+                statusText.text = "Фото готово и сохранено в Галерею!"
+                ImageEditorManager.openImageInGallery(this@MainActivity, savedUri)
+            }.onFailure { err ->
+                statusText.text = "Ошибка: ${err.message}"
+            }
+        }
+    }
 
     private val pickModelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -58,7 +73,30 @@ class MainActivity : AppCompatActivity() {
             onResult = { heard ->
                 isListening = false
                 sphere.setListening(false)
-                JarvisCore.handleCommand(heard)
+                                val lowerHeard = heard.lowercase()
+                when {
+                    ImageEditorManager.isGenerateCommand(lowerHeard) -> {
+                        statusText.text = "Генерирую картинку..."
+                        lifecycleScope.launch {
+                            val res = ImageEditorManager.generateImageFromPrompt(this@MainActivity, heard)
+                            res.onSuccess { savedUri ->
+                                statusText.text = "Картинка готова!"
+                                ImageEditorManager.openImageInGallery(this@MainActivity, savedUri)
+                            }.onFailure { err ->
+                                statusText.text = "Ошибка генерации: ${err.message}"
+                            }
+                        }
+                    }
+                    ImageEditorManager.isEditPhotoCommand(lowerHeard) -> {
+                        pendingPhotoInstruction = heard
+                        statusText.text = "Выберите фото из галереи..."
+                        pickPhotoToEdit.launch("image/*")
+                    }
+                    else -> {
+                        JarvisCore.handleCommand(heard)
+                    }
+                }
+
             },
             onError = {
                 isListening = false
