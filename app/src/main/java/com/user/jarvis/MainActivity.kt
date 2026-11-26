@@ -89,6 +89,11 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.backgroundModeButton).setOnClickListener {
             toggleBackgroundMode()
+        } 
+        findViewById<Button>(R.id.editPhotoButton).setOnClickListener {
+            pendingPhotoInstruction = "change background to luxury modern studio, professional lighting"
+            Toast.makeText(this, "Выберите фото (или скажите голосом, что изменить)", Toast.LENGTH_SHORT).show()
+            pickPhotoToEdit.launch("image/*")
         }
 
         if (ModelFileManager.modelReady(this)) {
