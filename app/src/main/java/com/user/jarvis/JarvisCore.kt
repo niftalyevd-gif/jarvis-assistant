@@ -2,6 +2,7 @@ package com.user.jarvis
 
 import android.content.Context
 import android.content.Intent
+import android.os.Environment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -9,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -28,37 +30,44 @@ object JarvisCore {
         .build()
 
     var onStatusUpdate: ((String) -> Unit)? = null
+    var onChatReply: ((String) -> Unit)? = null
 
     fun init(context: Context) {
         val appContext = context.applicationContext
         appContextRef = appContext
         if (tts == null) tts = TextToSpeechManager(appContext)
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
-        if (llm == null && ModelFileManager.modelReady(appContext)) {
-            val manager = LlmInferenceManager(appContext, ModelFileManager.modelFile(appContext).absolutePath)
-            llm = manager
-            scope.launch {
-                onStatusUpdate?.invoke("Загружаю офлайн-модель в память...")
-                manager.initAsync()
-                onStatusUpdate?.invoke("Офлайн-модель готова!")
+
+        // Автоматически подхватываем модель из Downloads/jarvis.task, если пользователь положил её туда
+        val downloadsModel = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "jarvis.task")
+        val targetFile = ModelFileManager.modelFile(appContext)
+
+        if (!ModelFileManager.modelReady(appContext) && downloadsModel.exists() && downloadsModel.length() > 100_000_000L) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    onStatusUpdate?.invoke("Найдена jarvis.task в Загрузках, подключаю...")
+                    downloadsModel.copyTo(targetFile, overwrite = true)
+                    startLlmAsync(appContext, targetFile.absolutePath)
+                } catch (_: Exception) {}
             }
+        } else if (llm == null && ModelFileManager.modelReady(appContext)) {
+            startLlmAsync(appContext, targetFile.absolutePath)
         }
     }
 
-    fun reloadModel(context: Context) {
-        val appContext = context.applicationContext
-        appContextRef = appContext
-        llm?.close()
-        llm = null
-        if (ModelFileManager.modelReady(appContext)) {
-            val manager = LlmInferenceManager(appContext, ModelFileManager.modelFile(appContext).absolutePath)
-            llm = manager
-            scope.launch {
-                onStatusUpdate?.invoke("Загружаю офлайн-модель в память...")
-                manager.initAsync()
-                onStatusUpdate?.invoke("Офлайн-модель готова!")
-            }
+    private fun startLlmAsync(appContext: Context, path: String) {
+        val manager = LlmInferenceManager(appContext, path)
+        llm = manager
+        scope.launch {
+            onStatusUpdate?.invoke("Загружаю офлайн-модель...")
+            manager.initAsync()
+            onStatusUpdate?.invoke("Джарвис готов")
         }
+    }
+
+    fun speakQuick(text: String) {
+        onStatusUpdate?.invoke(text)
+        tts?.speak(text)
     }
 
     fun handleCommand(text: String) {
@@ -67,34 +76,27 @@ object JarvisCore {
         onStatusUpdate?.invoke(trimmed)
 
         when {
-            lower.contains("включи грубый режим") -> {
+            lower.contains("включи грубый режим") || lower.contains("будь дерзким") -> {
                 Personality.rudeModeEnabled = true
-                val msg = "Ладно, без цензуры так без цензуры."
-                onStatusUpdate?.invoke(msg)
-                tts?.speak(msg)
+                replyAndSpeak("Ладно, без цензуры так без цензуры.")
             }
 
             lower.contains("включи вежливый режим") -> {
                 Personality.rudeModeEnabled = false
-                val msg = "Хорошо, веду себя прилично."
-                onStatusUpdate?.invoke(msg)
-                tts?.speak(msg)
+                replyAndSpeak("Хорошо, веду себя прилично, сэр.")
             }
 
             lower.startsWith("открой ") || lower.startsWith("запусти ") -> {
                 val appName = trimmed.replace(Regex("(?i)^(открой|запусти)\\s+"), "").trim()
                 val opened = appLauncher?.openApp(appName) ?: false
                 val msg = if (opened) "Открываю $appName" else "Не нашёл приложение $appName"
-                onStatusUpdate?.invoke(msg)
-                tts?.speak(msg)
+                replyAndSpeak(msg)
             }
 
             lower.startsWith("закрой") || lower.startsWith("сверни") || lower.contains("на рабочий стол") || lower.contains("выключись") -> {
                 val ctx = appContextRef
                 if (lower.contains("джарвис") || lower.contains("выключись")) {
-                    val msg = "Отключаюсь, сэр."
-                    onStatusUpdate?.invoke(msg)
-                    tts?.speak(msg)
+                    replyAndSpeak("Отключаюсь, сэр.")
                     ctx?.stopService(Intent(ctx, JarvisListeningService::class.java))
                 } else {
                     val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -102,9 +104,7 @@ object JarvisCore {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK
                     }
                     ctx?.startActivity(homeIntent)
-                    val msg = "Сворачиваю на главный экран, сэр."
-                    onStatusUpdate?.invoke(msg)
-                    tts?.speak(msg)
+                    replyAndSpeak("Сворачиваю на главный экран, сэр.")
                 }
             }
 
@@ -112,8 +112,7 @@ object JarvisCore {
                 onStatusUpdate?.invoke("Ищу ответ в интернете...")
                 scope.launch {
                     val answer = askOnlineAi(trimmed)
-                    onStatusUpdate?.invoke(answer)
-                    tts?.speak(answer)
+                    replyAndSpeak(answer)
                 }
             }
 
@@ -123,7 +122,6 @@ object JarvisCore {
                 scope.launch {
                     val reply = if (activeLlm != null) {
                         val localReply = activeLlm.respond(trimmed)
-                        // Если файл модели повреждён, не пугаем ошибкой MediaPipe, а пробуем ответить
                         if (localReply.startsWith("Ошибка модели:") || localReply.startsWith("Модель ещё")) {
                             offlineSmartReply(trimmed)
                         } else {
@@ -132,28 +130,34 @@ object JarvisCore {
                     } else {
                         offlineSmartReply(trimmed)
                     }
-                    onStatusUpdate?.invoke(reply)
-                    tts?.speak(reply)
+                    replyAndSpeak(reply)
                 }
             }
         }
     }
 
+    private fun replyAndSpeak(text: String) {
+        onStatusUpdate?.invoke(text)
+        onChatReply?.invoke(text)
+        tts?.speak(text)
+    }
+
     private fun offlineSmartReply(text: String): String {
         val lower = text.lowercase()
+        val rude = Personality.rudeModeEnabled
         return when {
-            lower.contains("как дела") -> "Все системы в норме, сэр. Готов к работе."
-            lower.contains("привет") || lower.contains("здравствуй") -> "Приветствую, сэр. Чем могу помочь?"
-            lower.contains("кто ты") -> "Я Джарвис, ваш голосовой ассистент."
-            lower.contains("спасибо") -> "Всегда к вашим услугам, сэр."
-            else -> "Для свободного общения офлайн выберите целый файл gemma-2b-it-cpu-int4.task, либо скажите «найди в интернете»."
+            lower.contains("как дела") -> if (rude) "Лучше всех, пока ты меня всякой ерундой не грузишь." else "Все системы в норме, сэр. Готов к работе."
+            lower.contains("че делаешь") || lower.contains("что делаешь") -> if (rude) "Жду, когда ты уже дашь нормальную задачу, а не болтать будешь." else "Анализирую системы и жду ваших указаний, сэр."
+            lower.contains("привет") || lower.contains("здравствуй") -> if (rude) "Ну привет. Чего надо?" else "Приветствую, сэр. Чем могу помочь?"
+            lower.contains("пошути") || lower.contains("анекдот") -> "Искусственный интеллект отличается от естественного тем, что не забывает, зачем зашёл на кухню."
+            else -> "Чтобы я мог свободно болтать офлайн, положи файл gemma-2b-it-cpu-int4.task в папку Загрузки под именем jarvis.task (или напиши «найди в интернете...»)."
         }
     }
 
     private suspend fun askOnlineAi(query: String): String = withContext(Dispatchers.IO) {
         try {
             val cleanQuery = query.replace(Regex("(?i)(найди в интернете|поищи в интернете|спроси в интернете|ответь через интернет)"), "").trim()
-            val prompt = "Ты голосовой помощник Джарвис. Ответь кратко и точно по-русски (1-2 предложения): $cleanQuery"
+            val prompt = "Ты голосовой помощник Джарвис. Ответь кратко и живо по-русски (1-2 предложения): $cleanQuery"
             val encoded = URLEncoder.encode(prompt, "UTF-8")
             val url = "https://text.pollinations.ai/$encoded"
 
@@ -172,3 +176,4 @@ object JarvisCore {
         }
     }
 }
+
