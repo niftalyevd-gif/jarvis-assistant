@@ -2,6 +2,7 @@ package com.user.jarvis
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import java.util.Locale
 
 class TextToSpeechManager(context: Context) {
@@ -13,34 +14,39 @@ class TextToSpeechManager(context: Context) {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ready = true
-                configureMaleVoice()
+                configureNaturalMaleVoice()
             }
         }
     }
 
-    private fun configureMaleVoice() {
+    private fun configureNaturalMaleVoice() {
         val engine = tts ?: return
         engine.language = Locale("ru", "RU")
 
-        val maleVoice = engine.voices?.firstOrNull { voice ->
-            voice.locale.language == "ru" &&
-            (voice.name.contains("ruf", ignoreCase = true) ||
-             voice.name.contains("rud", ignoreCase = true) ||
-             voice.name.contains("male", ignoreCase = true) ||
-             voice.features?.any { it.contains("male", ignoreCase = true) } == true)
-        } ?: engine.voices?.firstOrNull { it.locale.language == "ru" }
+        val ruVoices = engine.voices?.filter { it.locale.language == "ru" }.orEmpty()
 
-        if (maleVoice != null) {
-            engine.voice = maleVoice
+        // Ищем мужской голос наивысшего качества (нейросетевой, без робо-эффекта)
+        val bestMaleVoice = ruVoices
+            .filter { v ->
+                v.name.contains("ruf", ignoreCase = true) ||
+                v.name.contains("rud", ignoreCase = true) ||
+                v.name.contains("male", ignoreCase = true) ||
+                v.features?.any { it.contains("male", ignoreCase = true) } == true
+            }
+            .maxByOrNull { it.quality }
+            ?: ruVoices.maxByOrNull { it.quality }
+
+        if (bestMaleVoice != null) {
+            engine.voice = bestMaleVoice
         }
 
-        engine.setPitch(0.82f)
-        engine.setSpeechRate(1.05f)
+        // Лёгкое понижение тона без искажения тембра (убирает эффект робота)
+        engine.setPitch(0.94f)
+        engine.setSpeechRate(1.02f)
     }
 
     fun speak(text: String, languageTag: String = "ru-RU") {
         if (!ready) return
-        configureMaleVoice()
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utterance")
     }
 
@@ -49,3 +55,4 @@ class TextToSpeechManager(context: Context) {
         tts?.shutdown()
     }
 }
+
