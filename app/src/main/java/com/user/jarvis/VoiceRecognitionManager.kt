@@ -7,16 +7,11 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
-/**
- * Uses Android's built-in speech recognizer. On most devices this can run
- * fully on-device if the user has downloaded offline language packs in
- * Settings > System > Languages > On-device recognition — no extra library
- * needed, and no internet required once those packs are installed.
- */
 class VoiceRecognitionManager(
     context: Context,
     private val onResult: (String) -> Unit,
-    private val onError: (String) -> Unit = {}
+    private val onError: (String) -> Unit = {},
+    private val onRmsLevel: (Float) -> Unit = {}
 ) {
     private val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
 
@@ -37,7 +32,9 @@ class VoiceRecognitionManager(
 
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                onRmsLevel((rmsdB / 10f).coerceIn(0f, 1f))
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onPartialResults(partialResults: Bundle?) {}
