@@ -23,8 +23,8 @@ import java.util.concurrent.TimeUnit
 
 object ImageEditorManager {
 
-    // При желании можно вставить бесплатный токен с huggingface.co (Settings -> Access Tokens)
-    // для максимальной скорости и приоритета при редактировании фото:
+    // Бесплатный токен Hugging Face (можно получить за 1 минуту на huggingface.co -> Settings -> Access Tokens)
+    // Нужен для редактирования вашего фото (замена фона / одежды).
     private const val HF_FREE_TOKEN = ""
 
     private val client = OkHttpClient.Builder()
@@ -33,17 +33,11 @@ object ImageEditorManager {
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    /**
-     * Проверяет, является ли команда запросом на генерацию новой картинки.
-     */
     fun isGenerateCommand(lowerText: String): Boolean {
         val triggers = listOf("нарисуй", "сгенерируй", "создай фото", "создай картинку", "сделай картинку")
         return triggers.any { lowerText.contains(it) }
     }
 
-    /**
-     * Проверяет, является ли команда запросом на редактирование существующего фото.
-     */
     fun isEditPhotoCommand(lowerText: String): Boolean {
         val triggers = listOf(
             "поменяй фон", "измени фон", "другой фон", "убери фон", "удали фон",
@@ -52,17 +46,20 @@ object ImageEditorManager {
         return triggers.any { lowerText.contains(it) }
     }
 
-    /**
-     * Генерация новой картинки по текстовому описанию через бесплатный Pollinations.ai (без ключей).
-     */
     suspend fun generateImageFromPrompt(context: Context, rawRussianPrompt: String): Result<Uri> =
         withContext(Dispatchers.IO) {
             try {
                 val englishPrompt = translateToEnglishFree(rawRussianPrompt)
                 val encoded = URLEncoder.encode(englishPrompt, "UTF-8")
+                val seed = (1000..999999).random()
                 val url = "https://pollinations.ai"
 
-                val request = Request.Builder().url(url).get().build()
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mozilla/5.0")
+                    .get()
+                    .build()
+
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         return@withContext Result.failure(Exception("Сервер генерации ответил кодом ${response.code}"))
@@ -80,9 +77,6 @@ object ImageEditorManager {
             }
         }
 
-    /**
-     * Редактирование выбранного пользователем фото (смена фона, одежды или удаление фона).
-     */
     suspend fun editUserPhoto(context: Context, imageUri: Uri, rawRussianInstruction: String): Result<Uri> =
         withContext(Dispatchers.IO) {
             try {
@@ -114,10 +108,6 @@ object ImageEditorManager {
             }
         }
 
-    /**
-     * Бесплатный перевод запроса на английский через публичный endpoint Google Translate,
-     * чтобы нейросети понимали команды на русском языке.
-     */
     private fun translateToEnglishFree(text: String): String {
         return try {
             val clean = text
@@ -130,7 +120,6 @@ object ImageEditorManager {
             val req = Request.Builder().url(url).get().build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: return clean
-                // Ответ приходит в формате [[["translated text","original",...]]]
                 val start = body.indexOf("\"") + 1
                 val end = body.indexOf("\"", start)
                 if (start > 0 && end > start) body.substring(start, end) else clean
@@ -149,7 +138,7 @@ object ImageEditorManager {
         }
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
-                throw Exception("Сервер удаления фона временно занят (${response.code}). Попробуйте через минуту или добавьте бесплатный HF токен.")
+                throw Exception("Нужен бесплатный HF токен или сервер занят (код ${response.code})")
             }
             return response.body?.bytes() ?: throw Exception("Пустой ответ от сервера")
         }
@@ -176,7 +165,7 @@ object ImageEditorManager {
 
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
-                throw Exception("AI-редактор временно перегружен (${response.code}). Попробуйте повторить через 30 секунд.")
+                throw Exception("Для редактирования фото вставьте бесплатный HF токен в ImageEditorManager (код ${response.code})")
             }
             return response.body?.bytes() ?: throw Exception("Пустой ответ от AI-редактора")
         }
