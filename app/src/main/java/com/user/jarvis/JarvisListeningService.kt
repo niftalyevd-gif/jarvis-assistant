@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 
 class JarvisListeningService : Service() {
 
@@ -66,7 +67,6 @@ class JarvisListeningService : Service() {
                 awaitingCommandAfterWake = false
                 JarvisCore.handleCommand(command)
             } else {
-                // Пользователь сказал просто «Джарвис» — откликаемся и ждём следующую фразу!
                 awaitingCommandAfterWake = true
                 JarvisCore.speakQuick("Да, сэр?")
             }
@@ -96,11 +96,12 @@ class JarvisListeningService : Service() {
             .setOngoing(true)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_MICROPHONE)
-        } else {
-            startForeground(1, notification)
-        }
+        ServiceCompat.startForeground(
+            this,
+            1,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        )
     }
 
     override fun onDestroy() {
@@ -111,4 +112,3 @@ class JarvisListeningService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
-
