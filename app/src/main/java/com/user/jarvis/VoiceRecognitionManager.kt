@@ -44,5 +44,8 @@ class VoiceRecognitionManager(
         recognizer.startListening(intent)
     }
 
+    /** Stops listening right away without producing a result — used when the user taps to cancel. */
+    fun cancel() = recognizer.cancel()
+
     fun destroy() = recognizer.destroy()
 }
