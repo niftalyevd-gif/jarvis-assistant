@@ -63,16 +63,22 @@ class MainActivity : AppCompatActivity() {
             onRmsLevel = { level -> sphere.pulse(level) }
         )
 
+        
         sphere.setOnClickListener {
             if (llm == null) {
                 Toast.makeText(this, "Сначала выбери файл модели", Toast.LENGTH_SHORT).show()
+            } else if (isListening) {
+                voice.cancel()
+                isListening = false
+                sphere.setListening(false)
+                statusText.text = "Джарвис готов"
             } else {
                 statusText.text = "Слушаю..."
                 sphere.setListening(true)
+                isListening = true
                 voice.startListening()
             }
         }
-
         findViewById<android.widget.Button>(R.id.selectModelButton).setOnClickListener {
             pickModelFile.launch(arrayOf("*/*"))
         }
