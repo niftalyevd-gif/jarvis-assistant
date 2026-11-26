@@ -32,7 +32,13 @@ object JarvisCore {
         if (tts == null) tts = TextToSpeechManager(appContext)
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
         if (llm == null && ModelFileManager.modelReady(appContext)) {
-            llm = LlmInferenceManager(appContext, ModelFileManager.modelFile(appContext).absolutePath)
+            val manager = LlmInferenceManager(appContext, ModelFileManager.modelFile(appContext).absolutePath)
+            llm = manager
+            scope.launch {
+                onStatusUpdate?.invoke("Загружаю офлайн-модель в память...")
+                manager.initAsync()
+                onStatusUpdate?.invoke("Офлайн-модель готова!")
+            }
         }
     }
 
@@ -95,7 +101,7 @@ object JarvisCore {
             val cleanQuery = query.replace(Regex("(?i)(найди в интернете|поищи в интернете|спроси в интернете|ответь через интернет)"), "").trim()
             val prompt = "Ты голосовой помощник Джарвис. Ответь кратко и точно по-русски (1-2 предложения): $cleanQuery"
             val encoded = URLEncoder.encode(prompt, "UTF-8")
-            val url = "https://text.pollinations.ai"
+            val url = "https://text.pollinations.ai/$encoded"
 
             val request = Request.Builder()
                 .url(url)
