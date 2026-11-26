@@ -22,11 +22,11 @@ class LlmInferenceManager(
         try {
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
-                .setMaxTokens(768)
-                .setTopK(40)
-                .setTemperature(0.9f)
+                .setMaxTokens(1024)
+                .setMaxTopK(64)
                 .build()
             llmInference = LlmInference.createFromOptions(context, options)
+            lastError = "Модель загружена"
         } catch (e: Throwable) {
             llmInference = null
             lastError = "Ошибка модели: ${e.javaClass.simpleName} — ${e.message}"
@@ -54,7 +54,7 @@ class LlmInferenceManager(
         return sb.toString()
     }
 
-    // Возвращает null, если модель не готова или сбой — тогда используем запасной движок
+    // Возвращает null, если модель не готова или сбой: тогда используем запасной движок
     suspend fun reply(userText: String): String? = withContext(Dispatchers.IO) {
         lock.withLock {
             val engine = llmInference
