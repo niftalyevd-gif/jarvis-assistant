@@ -1,30 +1,27 @@
 package com.user.jarvis
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var voice: VoiceRecognitionManager
-    private lateinit var tts: TextToSpeechManager
-    private var llm: LlmInferenceManager? = null
-    private lateinit var appLauncher: AppLauncher
     private lateinit var statusText: TextView
     private lateinit var sphere: ParticleSphereView
-        private var isListening = false
-
-    private val webSearch = WebSearchManager(
-        apiEndpoint = "https://your-search-api.example.com/search",
-        apiKey = "YOUR_API_KEY"
-    )
+    private var isListening = false
+    private var backgroundModeOn = false
 
     private val pickModelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -32,7 +29,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val ok = ModelFileManager.importModel(this@MainActivity, uri)
             if (ok) {
-                initLlm()
+                JarvisCore.init(this@MainActivity)
                 statusText.text = "Модель загружена. Джарвис готов."
             } else {
                 statusText.text = "Не получилось скопировать файл модели."
@@ -47,27 +44,31 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         sphere = findViewById(R.id.sphereView)
 
-        ActivityCompat.requestPermissions(
-            this, arrayOf(Manifest.permission.RECORD_AUDIO), 1
-        )
+        val permissionsNeeded = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        ActivityCompat.requestPermissions(this, permissionsNeeded.toTypedArray(), 1)
 
-        tts = TextToSpeechManager(this)
-        appLauncher = AppLauncher(this)
+        JarvisCore.init(this)
+        JarvisCore.onStatusUpdate = { text -> runOnUiThread { statusText.text = text } }
 
         voice = VoiceRecognitionManager(
             context = this,
-                        onResult = { heard ->
+            onResult = { heard ->
                 isListening = false
                 sphere.setListening(false)
-                handleCommand(heard)
+                JarvisCore.handleCommand(heard)
             },
-            onError = { sphere.setListening(false) },
+            onError = {
+                isListening = false
+                sphere.setListening(false)
+            },
             onRmsLevel = { level -> sphere.pulse(level) }
         )
 
-        
         sphere.setOnClickListener {
-            if (llm == null) {
+            if (JarvisCore.llm == null) {
                 Toast.makeText(this, "Сначала выбери файл модели", Toast.LENGTH_SHORT).show()
             } else if (isListening) {
                 voice.cancel()
@@ -81,66 +82,43 @@ class MainActivity : AppCompatActivity() {
                 voice.startListening()
             }
         }
-        findViewById<android.widget.Button>(R.id.selectModelButton).setOnClickListener {
+
+        findViewById<Button>(R.id.selectModelButton).setOnClickListener {
             pickModelFile.launch(arrayOf("*/*"))
         }
 
+        findViewById<Button>(R.id.backgroundModeButton).setOnClickListener {
+            toggleBackgroundMode()
+        }
+
         if (ModelFileManager.modelReady(this)) {
-            initLlm()
             statusText.text = "Джарвис готов"
         } else {
             statusText.text = "Нажми \"Выбрать модель\" и укажи скачанный файл model.task"
         }
     }
 
-    private fun initLlm() {
-        llm = LlmInferenceManager(this, ModelFileManager.modelFile(this).absolutePath)
-    }
-
-    private fun handleCommand(heard: String) {
-        val text = heard.trim()
-        val lower = text.lowercase()
-        statusText.text = text
-
-        when {
-            lower.contains("включи грубый режим") -> {
-                Personality.rudeModeEnabled = true
-                tts.speak("Ладно, без цензуры так без цензуры.")
-            }
-
-            lower.contains("включи вежливый режим") -> {
-                Personality.rudeModeEnabled = false
-                tts.speak("Хорошо, веду себя прилично.")
-            }
-
-            lower.startsWith("открой ") -> {
-                val appName = text.removePrefix("открой ").trim()
-                val opened = appLauncher.openApp(appName)
-                tts.speak(if (opened) "Открываю $appName" else "Не нашёл приложение \"$appName\"")
-            }
-
-            lower.startsWith("найди в интернете") || lower.startsWith("поищи в интернете") -> {
-                val query = text.substringAfter("интернете").trim()
-                lifecycleScope.launch {
-                    val result = webSearch.search(query)
-                    tts.speak(result)
-                }
-            }
-
-            else -> {
-                val activeLlm = llm ?: return
-                lifecycleScope.launch {
-                    val reply = activeLlm.respond(text)
-                    tts.speak(reply)
-                }
-            }
+    private fun toggleBackgroundMode() {
+        if (JarvisCore.llm == null) {
+            Toast.makeText(this, "Сначала выбери файл модели", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val button = findViewById<Button>(R.id.backgroundModeButton)
+        val serviceIntent = Intent(this, JarvisListeningService::class.java)
+        if (!backgroundModeOn) {
+            ContextCompat.startForegroundService(this, serviceIntent)
+            backgroundModeOn = true
+            button.text = "ФОН: ВКЛЮЧЁН (нажми, чтобы выключить)"
+            Toast.makeText(this, "Теперь просто скажи «Джарвис» в любой момент", Toast.LENGTH_LONG).show()
+        } else {
+            stopService(serviceIntent)
+            backgroundModeOn = false
+            button.text = "РАБОТАТЬ В ФОНЕ"
         }
     }
 
     override fun onDestroy() {
         voice.destroy()
-        tts.shutdown()
-        llm?.close()
         super.onDestroy()
     }
 
