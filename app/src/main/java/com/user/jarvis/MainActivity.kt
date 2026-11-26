@@ -44,9 +44,9 @@ class MainActivity : AppCompatActivity() {
         if (uri == null) return@registerForActivityResult
         statusText.text = "Копирую модель..."
         lifecycleScope.launch {
-            val ok = ModelFileManager.copyModelFromUri(this@MainActivity, uri)
+            val ok = ModelFileManager.importModel(this@MainActivity, uri)
             if (ok) {
-                JarvisCore.reloadModel(this@MainActivity)
+                JarvisCore.init(this@MainActivity)
                 statusText.text = "Джарвис готов"
             } else {
                 statusText.text = "Ошибка копирования модели"
@@ -181,4 +181,3 @@ class MainActivity : AppCompatActivity() {
         voice.destroy()
     }
 }
-
