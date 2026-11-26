@@ -19,6 +19,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appLauncher: AppLauncher
     private lateinit var statusText: TextView
     private lateinit var sphere: ParticleSphereView
+        private var isListening = false
 
     private val webSearch = WebSearchManager(
         apiEndpoint = "https://your-search-api.example.com/search",
@@ -55,7 +56,8 @@ class MainActivity : AppCompatActivity() {
 
         voice = VoiceRecognitionManager(
             context = this,
-            onResult = { heard ->
+                        onResult = { heard ->
+                isListening = false
                 sphere.setListening(false)
                 handleCommand(heard)
             },
