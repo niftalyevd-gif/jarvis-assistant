@@ -2,6 +2,7 @@ package com.user.jarvis
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,12 +18,13 @@ import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var voice: VoiceRecognitionManager
     private lateinit var statusText: TextView
     private lateinit var sphere: ParticleSphereView
+    private lateinit var voice: VoiceRecognitionManager
     private var isListening = false
     private var backgroundModeOn = false
-        private var pendingPhotoInstruction: String = "change background to modern futuristic city"
+
+    private var pendingPhotoInstruction: String = "change background to modern futuristic city"
 
     private val pickPhotoToEdit = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -40,14 +42,14 @@ class MainActivity : AppCompatActivity() {
 
     private val pickModelFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        statusText.text = "Копирую файл модели..."
+        statusText.text = "Копирую модель..."
         lifecycleScope.launch {
-            val ok = ModelFileManager.importModel(this@MainActivity, uri)
+            val ok = ModelFileManager.copyModelFromUri(this@MainActivity, uri)
             if (ok) {
-                JarvisCore.init(this@MainActivity)
-                statusText.text = "Модель загружена. Джарвис готов."
+                JarvisCore.reloadModel(this@MainActivity)
+                statusText.text = "Джарвис готов"
             } else {
-                statusText.text = "Не получилось скопировать файл модели."
+                statusText.text = "Ошибка копирования модели"
             }
         }
     }
@@ -57,13 +59,20 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         statusText = findViewById(R.id.statusText)
-        sphere = findViewById(R.id.sphereView)
+        sphere = findViewById(R.id.particleSphere)
 
-        val permissionsNeeded = mutableListOf(Manifest.permission.RECORD_AUDIO)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
+        val permissionsNeeded = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permissionsNeeded.add(Manifest.permission.RECORD_AUDIO)
         }
-        ActivityCompat.requestPermissions(this, permissionsNeeded.toTypedArray(), 1)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (permissionsNeeded.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, permissionsNeeded.toTypedArray(), 1)
+        }
 
         JarvisCore.init(this)
         JarvisCore.onStatusUpdate = { text -> runOnUiThread { statusText.text = text } }
@@ -73,42 +82,52 @@ class MainActivity : AppCompatActivity() {
             onResult = { heard ->
                 isListening = false
                 sphere.setListening(false)
-                                val lowerHeard = heard.lowercase()
-                when {
-                    ImageEditorManager.isGenerateCommand(lowerHeard) -> {
-                        statusText.text = "Генерирую картинку..."
-                        lifecycleScope.launch {
-                            val res = ImageEditorManager.generateImageFromPrompt(this@MainActivity, heard)
-                            res.onSuccess { savedUri ->
-                                statusText.text = "Картинка готова!"
-                                ImageEditorManager.openImageInGallery(this@MainActivity, savedUri)
-                            }.onFailure { err ->
-                                statusText.text = "Ошибка генерации: ${err.message}"
+                try {
+                    val lowerHeard = heard.lowercase()
+                    when {
+                        ImageEditorManager.isGenerateCommand(lowerHeard) -> {
+                            statusText.text = "Генерирую картинку..."
+                            lifecycleScope.launch {
+                                val res = ImageEditorManager.generateImageFromPrompt(this@MainActivity, heard)
+                                res.onSuccess { savedUri ->
+                                    statusText.text = "Картинка готова!"
+                                    ImageEditorManager.openImageInGallery(this@MainActivity, savedUri)
+                                }.onFailure { err ->
+                                    statusText.text = "Ошибка генерации: ${err.message}"
+                                }
+                            }
+                        }
+                        ImageEditorManager.isEditPhotoCommand(lowerHeard) -> {
+                            pendingPhotoInstruction = heard
+                            statusText.text = "Выберите фото из галереи..."
+                            pickPhotoToEdit.launch("image/*")
+                        }
+                        else -> {
+                            if (JarvisCore.llm == null) {
+                                statusText.text = "Услышал: «$heard».\nДля общения выбери файл модели (.task) или скажи «Нарисуй...»"
+                            } else {
+                                JarvisCore.handleCommand(heard)
                             }
                         }
                     }
-                    ImageEditorManager.isEditPhotoCommand(lowerHeard) -> {
-                        pendingPhotoInstruction = heard
-                        statusText.text = "Выберите фото из галереи..."
-                        pickPhotoToEdit.launch("image/*")
-                    }
-                    else -> {
-                        JarvisCore.handleCommand(heard)
-                    }
+                } catch (e: Exception) {
+                    statusText.text = "Ошибка: ${e.message}"
                 }
-
             },
             onError = {
                 isListening = false
                 sphere.setListening(false)
+                statusText.text = "Не расслышал, нажмите на сферу ещё раз"
             },
             onRmsLevel = { level -> sphere.pulse(level) }
         )
 
         sphere.setOnClickListener {
-            if (JarvisCore.llm == null) {
-                Toast.makeText(this, "Сначала выбери файл модели", Toast.LENGTH_SHORT).show()
-            } else if (isListening) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                return@setOnClickListener
+            }
+            if (isListening) {
                 voice.cancel()
                 isListening = false
                 sphere.setListening(false)
@@ -127,7 +146,8 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.backgroundModeButton).setOnClickListener {
             toggleBackgroundMode()
-        } 
+        }
+
         findViewById<Button>(R.id.editPhotoButton).setOnClickListener {
             pendingPhotoInstruction = "change background to luxury modern studio, professional lighting"
             Toast.makeText(this, "Выберите фото (или скажите голосом, что изменить)", Toast.LENGTH_SHORT).show()
@@ -137,37 +157,28 @@ class MainActivity : AppCompatActivity() {
         if (ModelFileManager.modelReady(this)) {
             statusText.text = "Джарвис готов"
         } else {
-            statusText.text = "Нажми \"Выбрать модель\" и укажи скачанный файл model.task"
+            statusText.text = "Джарвис готов (нажми на сферу или «Редактировать фото»)"
         }
     }
 
     private fun toggleBackgroundMode() {
-        if (JarvisCore.llm == null) {
-            Toast.makeText(this, "Сначала выбери файл модели", Toast.LENGTH_SHORT).show()
-            return
-        }
         val button = findViewById<Button>(R.id.backgroundModeButton)
         val serviceIntent = Intent(this, JarvisListeningService::class.java)
         if (!backgroundModeOn) {
             ContextCompat.startForegroundService(this, serviceIntent)
             backgroundModeOn = true
-            button.text = "ФОН: ВКЛЮЧЁН (нажми, чтобы выключить)"
-            Toast.makeText(this, "Теперь просто скажи «Джарвис» в любой момент", Toast.LENGTH_LONG).show()
+            button.text = "ФОН: ВКЛЮЧЕН"
+            Toast.makeText(this, "Теперь можно говорить «Джарвис» в фоне", Toast.LENGTH_SHORT).show()
         } else {
             stopService(serviceIntent)
             backgroundModeOn = false
-            button.text = "РАБОТАТЬ В ФОНЕ"
+            button.text = "ФОН: ВЫКЛЮЧЕН"
         }
     }
 
     override fun onDestroy() {
-        voice.destroy()
         super.onDestroy()
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        voice.destroy()
     }
 }
+
