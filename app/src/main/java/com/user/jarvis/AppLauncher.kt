@@ -3,42 +3,59 @@ package com.user.jarvis
 import android.content.Context
 import android.content.Intent
 
-/**
- * Opens apps by matching spoken text against installed apps' display names.
- * "Closing" another app isn't something Android lets a normal app do to a
- * different app (no API for it, by design, since Android 5 — otherwise any
- * app could kill any other app). The closest honest equivalents are listed
- * in closeApp()'s comment below.
- */
 class AppLauncher(private val context: Context) {
 
     private val packageManager = context.packageManager
 
-    /** Returns true if it found and launched something matching [spokenName]. */
+    private val aliases = mapOf(
+        "вк" to listOf("vk", "вконтакте", "com.vkontakte.android"),
+        "вконтакте" to listOf("vk", "com.vkontakte.android"),
+        "тик ток" to listOf("tiktok", "тикток", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+        "тикток" to listOf("tiktok", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+        "телеграм" to listOf("telegram", "тг", "org.telegram.messenger"),
+        "тг" to listOf("telegram", "org.telegram.messenger"),
+        "ватсап" to listOf("whatsapp", "вотсап", "com.whatsapp"),
+        "вотсап" to listOf("whatsapp", "com.whatsapp"),
+        "ютуб" to listOf("youtube", "com.google.android.youtube"),
+        "инстаграм" to listOf("instagram", "инста", "com.instagram.android"),
+        "хром" to listOf("chrome", "браузер", "com.android.chrome"),
+        "камера" to listOf("camera", "камеру"),
+        "настройки" to listOf("settings", "настройку"),
+        "галерея" to listOf("gallery", "фото", "гугл фото")
+    )
+
     fun openApp(spokenName: String): Boolean {
+        val cleanQuery = spokenName
+            .replace(Regex("(?i)^(открой|запусти|включи)\\s+"), "")
+            .trim()
+            .lowercase()
+
+        if (cleanQuery.isBlank()) return false
+
+        val searchTerms = mutableListOf(cleanQuery)
+        aliases[cleanQuery]?.let { searchTerms.addAll(it) }
+
+        for (term in searchTerms) {
+            val directIntent = packageManager.getLaunchIntentForPackage(term)
+            if (directIntent != null) {
+                directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                context.startActivity(directIntent)
+                return true
+            }
+        }
+
         val apps = packageManager.getInstalledApplications(0)
-        val match = apps.firstOrNull {
-            packageManager.getApplicationLabel(it).toString()
-                .contains(spokenName, ignoreCase = true)
+        val match = apps.firstOrNull { appInfo ->
+            val label = packageManager.getApplicationLabel(appInfo).toString().lowercase()
+            val pkg = appInfo.packageName.lowercase()
+            searchTerms.any { term -> label.contains(term) || pkg.contains(term) }
         } ?: return false
 
-        val launchIntent = packageManager.getLaunchIntentForPackage(match.packageName)
-            ?: return false
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launchIntent = packageManager.getLaunchIntentForPackage(match.packageName) ?: return false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         context.startActivity(launchIntent)
         return true
     }
 
-    /**
-     * True "close this other app" is intentionally blocked by Android for all
-     * normal (non-system) apps — it's a security boundary, not a missing
-     * feature we can code around. Two honest options instead:
-     *  1. Bring the user to the system Recent Apps / App Info screen so they
-     *     swipe it away themselves (one line: context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, ...))).
-     *  2. If this is YOUR OWN app's background task/service, you can stop
-     *     that directly — see stopOwnBackgroundWork() below as a placeholder.
-     */
-    fun stopOwnBackgroundWork() {
-        // Example: context.stopService(Intent(context, SomeBackgroundService::class.java))
-    }
+    fun stopOwnBackgroundWork() {}
 }
