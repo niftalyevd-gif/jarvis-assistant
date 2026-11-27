@@ -20,6 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -44,7 +45,6 @@ class MainActivity : AppCompatActivity() {
     private val pickPhotoForChat =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
             if (uri == null) return@registerForActivityResult
-
             attachedPhotoUri = uri
             attachedPhotoBar?.visibility = View.VISIBLE
             addImageMessageToChat(uri, isUser = true)
@@ -52,22 +52,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         CrashLogger.init(applicationContext)
 
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            CrashLogger.log(
-                "КРИТИЧЕСКИЙ ВЫЛЕТ. Поток: ${thread.name}",
-                error
-            )
-
+            CrashLogger.log("КРИТИЧЕСКИЙ ВЫЛЕТ. Поток: ${thread.name}", error)
             android.os.Process.killProcess(android.os.Process.myPid())
             exitProcess(10)
         }
 
         try {
             setContentView(R.layout.activity_main)
-
             statusText = findViewById(R.id.statusText)
             sphere = findViewById(R.id.particleSphere)
             chatContainer = findViewById(R.id.chatContainer)
@@ -76,48 +70,21 @@ class MainActivity : AppCompatActivity() {
             attachedPhotoBar = findViewById(R.id.attachedPhotoBar)
 
             val permissionsNeeded = mutableListOf<String>()
-
-            if (
-                ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.RECORD_AUDIO
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 permissionsNeeded.add(Manifest.permission.RECORD_AUDIO)
             }
-
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (
-                    ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.POST_NOTIFICATIONS
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-
             if (permissionsNeeded.isNotEmpty()) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    permissionsNeeded.toTypedArray(),
-                    1
-                )
+                ActivityCompat.requestPermissions(this, permissionsNeeded.toTypedArray(), 1)
             }
 
             JarvisCore.init(this)
-
-            JarvisCore.onStatusUpdate = { text ->
-                runOnUiThread {
-                    statusText?.text = text
-                }
-            }
-
-            JarvisCore.onChatReply = { reply ->
-                runOnUiThread {
-                    addTextMessageToChat(reply, isUser = false)
-                }
-            }
+            JarvisCore.onStatusUpdate = { text -> runOnUiThread { statusText?.text = text } }
+            JarvisCore.onChatReply = { reply -> runOnUiThread { addTextMessageToChat(reply, isUser = false) } }
 
             voice = VoiceRecognitionManager(
                 context = this,
@@ -135,32 +102,15 @@ class MainActivity : AppCompatActivity() {
                         statusText?.text = "Не расслышал, нажмите на сферу"
                     }
                 },
-                onRmsLevel = { level ->
-                    runOnUiThread {
-                        sphere?.pulse(level)
-                    }
-                }
+                onRmsLevel = { level -> runOnUiThread { sphere?.pulse(level) } }
             )
 
             sphere?.setOnClickListener {
-                if (
-                    ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.RECORD_AUDIO
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    ActivityCompat.requestPermissions(
-                        this,
-                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                        1
-                    )
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                     return@setOnClickListener
                 }
-
-                if (backgroundModeOn) {
-                    toggleBackgroundMode()
-                }
-
+                if (backgroundModeOn) toggleBackgroundMode()
                 if (isListening) {
                     voice?.cancel()
                     isListening = false
@@ -168,7 +118,6 @@ class MainActivity : AppCompatActivity() {
                     statusText?.text = "Джарвис готов"
                 } else {
                     JarvisCore.stopSpeaking()
-
                     statusText?.text = "Слушаю..."
                     sphere?.setListening(true)
                     isListening = true
@@ -176,52 +125,30 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            findViewById<Button>(R.id.backgroundModeButton)
-                ?.setOnClickListener {
-                    toggleBackgroundMode()
+            findViewById<TextView>(R.id.settingsButton)?.setOnClickListener { showSettingsDialog() }
+            chatInput?.setOnFocusChangeListener { _, hasFocus -> sphere?.setCompact(hasFocus) }
+            findViewById<Button>(R.id.attachPhotoButton)?.setOnClickListener { pickPhotoForChat.launch("image/*") }
+            findViewById<TextView>(R.id.removePhotoBtn)?.setOnClickListener {
+                attachedPhotoUri = null
+                attachedPhotoBar?.visibility = View.GONE
+            }
+            findViewById<Button>(R.id.sendButton)?.setOnClickListener {
+                val text = chatInput?.text?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    chatInput?.setText("")
+                    processUserMessage(text)
                 }
-
-            findViewById<Button>(R.id.attachPhotoButton)
-                ?.setOnClickListener {
-                    pickPhotoForChat.launch("image/*")
-                }
-
-            findViewById<TextView>(R.id.removePhotoBtn)
-                ?.setOnClickListener {
-                    attachedPhotoUri = null
-                    attachedPhotoBar?.visibility = View.GONE
-                }
-
-            findViewById<Button>(R.id.sendButton)
-                ?.setOnClickListener {
-                    val text = chatInput
-                        ?.text
-                        ?.toString()
-                        ?.trim()
-                        .orEmpty()
-
-                    if (text.isNotEmpty()) {
-                        chatInput?.setText("")
-                        processUserMessage(text)
-                    }
-                }
+            }
 
             syncBackgroundButtonState()
-
-            addTextMessageToChat(
-                "Системы онлайн, сэр. Можете говорить или писать сюда.",
-                isUser = false
-            )
-
+            addTextMessageToChat("Системы онлайн, сэр. Можете говорить или писать сюда.", isUser = false)
         } catch (e: Exception) {
             CrashLogger.log("ОШИБКА В ONCREATE", e)
-
             val errorView = TextView(this).apply {
                 text = "Ошибка запуска:\n${e.stackTraceToString()}"
                 setTextColor(Color.RED)
                 setPadding(32, 64, 32, 32)
             }
-
             setContentView(errorView)
         }
     }
@@ -235,57 +162,55 @@ class MainActivity : AppCompatActivity() {
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         @Suppress("DEPRECATION")
         for (service in manager.getRunningServices(Int.MAX_VALUE)) {
-            if (JarvisListeningService::class.java.name == service.service.className) {
-                return true
-            }
+            if (JarvisListeningService::class.java.name == service.service.className) return true
         }
         return false
     }
 
     private fun syncBackgroundButtonState() {
-        val running = isListeningServiceRunning()
-        backgroundModeOn = running
-        findViewById<Button>(R.id.backgroundModeButton)?.text =
-            if (running) "ФОН: ВКЛ" else "ФОН: ВЫКЛ"
+        backgroundModeOn = isListeningServiceRunning()
+    }
+
+    private fun showSettingsDialog() {
+        syncBackgroundButtonState()
+        val bgLabel = if (backgroundModeOn) "Фоновый режим: выключить" else "Фоновый режим: включить"
+        val toneLabel = if (Personality.rudeModeEnabled) "Тон: вежливый" else "Тон: дерзкий"
+        AlertDialog.Builder(this)
+            .setTitle("Настройки")
+            .setItems(arrayOf(bgLabel, toneLabel)) { _, which ->
+                when (which) {
+                    0 -> toggleBackgroundMode()
+                    1 -> {
+                        Personality.rudeModeEnabled = !Personality.rudeModeEnabled
+                        val msg = if (Personality.rudeModeEnabled) "Дерзкий режим включён." else "Вежливый режим, сэр."
+                        addTextMessageToChat(msg, isUser = false)
+                        JarvisCore.speakQuick(msg)
+                    }
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun processUserMessage(text: String) {
         try {
-            val displayText = text
-                .removePrefix("__INTERRUPTED__")
-                .trim()
-
+            val displayText = text.removePrefix("__INTERRUPTED__").trim()
             addTextMessageToChat(displayText, isUser = true)
-
             val lower = displayText.lowercase()
             val photoToEdit = attachedPhotoUri
 
             if (photoToEdit != null) {
                 attachedPhotoUri = null
                 attachedPhotoBar?.visibility = View.GONE
-
                 statusText?.text = "Редактирую фото в облаке..."
-
-                addTextMessageToChat(
-                    "Принял, сэр. Обрабатываю изображение...",
-                    isUser = false
-                )
-
+                addTextMessageToChat("Принял, сэр. Обрабатываю изображение...", isUser = false)
                 lifecycleScope.launch {
                     try {
-                        val res = ImageEditorManager.editUserPhoto(
-                            this@MainActivity,
-                            photoToEdit,
-                            displayText
-                        )
-
+                        val res = ImageEditorManager.editUserPhoto(this@MainActivity, photoToEdit, displayText)
                         res.onSuccess { savedUri ->
                             statusText?.text = "Фото готово!"
                             addImageMessageToChat(savedUri, isUser = false)
-                            addTextMessageToChat(
-                                "Готово, сэр! Сохранил результат в Галерею.",
-                                isUser = false
-                            )
+                            addTextMessageToChat("Готово, сэр! Сохранил результат в Галерею.", isUser = false)
                         }.onFailure { err ->
                             CrashLogger.log("ОШИБКА РЕДАКТИРОВАНИЯ ФОТО", err)
                             statusText?.text = "Ошибка редактирования"
@@ -300,33 +225,18 @@ class MainActivity : AppCompatActivity() {
 
             if (ImageEditorManager.isGenerateCommand(lower)) {
                 statusText?.text = "Генерирую картинку..."
-
-                addTextMessageToChat(
-                    "Создаю изображение по вашему описанию...",
-                    isUser = false
-                )
-
+                addTextMessageToChat("Создаю изображение по вашему описанию...", isUser = false)
                 lifecycleScope.launch {
                     try {
-                        val res = ImageEditorManager.generateImageFromPrompt(
-                            this@MainActivity,
-                            displayText
-                        )
-
+                        val res = ImageEditorManager.generateImageFromPrompt(this@MainActivity, displayText)
                         res.onSuccess { savedUri ->
                             statusText?.text = "Картинка готова!"
                             addImageMessageToChat(savedUri, isUser = false)
-                            addTextMessageToChat(
-                                "Изображение готово и сохранено в Галерею, сэр.",
-                                isUser = false
-                            )
+                            addTextMessageToChat("Изображение готово и сохранено в Галерею, сэр.", isUser = false)
                         }.onFailure { err ->
                             CrashLogger.log("ОШИБКА ГЕНЕРАЦИИ ИЗОБРАЖЕНИЯ", err)
                             statusText?.text = "Ошибка генерации"
-                            addTextMessageToChat(
-                                "Ошибка генерации: ${err.message}",
-                                isUser = false
-                            )
+                            addTextMessageToChat("Ошибка генерации: ${err.message}", isUser = false)
                         }
                     } catch (e: Exception) {
                         CrashLogger.log("СБОЙ COROUTINE ГЕНЕРАЦИИ", e)
@@ -336,7 +246,6 @@ class MainActivity : AppCompatActivity() {
             }
 
             JarvisCore.handleCommand(text)
-
         } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА PROCESS USER MESSAGE", e)
             statusText?.text = "Ошибка обработки сообщения"
@@ -345,23 +254,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun addTextMessageToChat(message: String, isUser: Boolean) {
         val container = chatContainer ?: return
-
         val tv = TextView(this).apply {
             text = if (isUser) "Вы: $message" else "Джарвис: $message"
-
-            setTextColor(
-                if (isUser) Color.WHITE
-                else Color.parseColor("#00E5FF")
-            )
-
+            setTextColor(if (isUser) Color.WHITE else Color.parseColor("#00E5FF"))
             textSize = 14f
             setPadding(24, 16, 24, 16)
-
-            setBackgroundColor(
-                if (isUser) Color.parseColor("#142238")
-                else Color.parseColor("#0B1320")
-            )
-
+            setBackgroundColor(if (isUser) Color.parseColor("#142238") else Color.parseColor("#0B1320"))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -370,21 +268,16 @@ class MainActivity : AppCompatActivity() {
                 setMargins(0, 6, 0, 6)
             }
         }
-
         container.addView(tv)
-        chatScrollView?.post {
-            chatScrollView?.fullScroll(View.FOCUS_DOWN)
-        }
+        chatScrollView?.post { chatScrollView?.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun addImageMessageToChat(uri: Uri, isUser: Boolean) {
         val container = chatContainer ?: return
-
         val iv = ImageView(this).apply {
             setImageURI(uri)
             adjustViewBounds = true
             maxHeight = 520
-
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -392,48 +285,25 @@ class MainActivity : AppCompatActivity() {
                 gravity = if (isUser) Gravity.END else Gravity.START
                 setMargins(0, 8, 0, 8)
             }
-
-            setOnClickListener {
-                ImageEditorManager.openImageInGallery(this@MainActivity, uri)
-            }
+            setOnClickListener { ImageEditorManager.openImageInGallery(this@MainActivity, uri) }
         }
-
         container.addView(iv)
-        chatScrollView?.post {
-            chatScrollView?.fullScroll(View.FOCUS_DOWN)
-        }
+        chatScrollView?.post { chatScrollView?.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun toggleBackgroundMode() {
-        val button =
-            findViewById<Button>(R.id.backgroundModeButton) ?: return
-
         val serviceIntent = Intent(this, JarvisListeningService::class.java)
-
         if (!backgroundModeOn) {
             if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(
-                    this,
-                    "Разрешите показ поверх других окон",
-                    Toast.LENGTH_LONG
-                ).show()
-
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                )
+                Toast.makeText(this, "Разрешите показ поверх других окон", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 return
             }
-
             ContextCompat.startForegroundService(this, serviceIntent)
             backgroundModeOn = true
-            button.text = "ФОН: ВКЛ"
         } else {
             stopService(serviceIntent)
             backgroundModeOn = false
-            button.text = "ФОН: ВЫКЛ"
         }
     }
 
