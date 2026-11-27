@@ -1,23 +1,32 @@
 package com.user.jarvis
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
 class TextToSpeechManager(context: Context) {
 
-    // true = плавная речь без пауз на запятых и «!» (чуть менее выразительно)
     private val smoothPauses = true
-
-    // Длинный текст режем кусками не больше этой длины, чтобы не ждать озвучку целиком
     private val maxChunkLength = 220
+
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var ready = false
     private var tts: TextToSpeech? = null
+    private var focusRequest: AudioFocusRequest? = null
 
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
+        tts = TextToSpeech(appContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ready = true
                 configureVoice()
@@ -44,6 +53,59 @@ class TextToSpeechManager(context: Context) {
 
         engine.setPitch(1.0f)
         engine.setSpeechRate(1.0f)
+
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId?.endsWith("_last") == true) {
+                    mainHandler.postDelayed({ abandonFocus() }, 250L)
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                mainHandler.post { abandonFocus() }
+            }
+        })
+    }
+
+    private fun requestDuckFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                focusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun prepare(text: String): String {
@@ -85,18 +147,24 @@ class TextToSpeechManager(context: Context) {
         val prepared = prepare(text)
         if (prepared.isEmpty()) return
 
-        chunks(prepared).forEachIndexed { index, chunk ->
+        requestDuckFocus()
+
+        val list = chunks(prepared)
+        list.forEachIndexed { index, chunk ->
             val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            engine.speak(chunk, queueMode, Bundle(), "jarvis_$index")
+            val suffix = if (index == list.lastIndex) "_last" else ""
+            engine.speak(chunk, queueMode, Bundle(), "jarvis_${index}$suffix")
         }
     }
 
     fun stop() {
         tts?.stop()
+        abandonFocus()
     }
 
     fun shutdown() {
         tts?.stop()
+        abandonFocus()
         tts?.shutdown()
     }
 }
