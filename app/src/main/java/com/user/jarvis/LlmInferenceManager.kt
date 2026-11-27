@@ -13,9 +13,7 @@ class LlmInferenceManager(
     private val modelPath: String
 ) {
     private var llmInference: LlmInference? = null
-
     private val lock = Mutex()
-
     private val history = ArrayDeque<Pair<String, String>>()
 
     var lastError: String = "Модель ещё инициализируется..."
@@ -25,11 +23,9 @@ class LlmInferenceManager(
         get() = llmInference != null
 
     companion object {
-        private const val MAX_HISTORY = 2
+        private const val MAX_HISTORY = 3
         private const val MAX_USER_TEXT = 300
-        private const val MAX_ANSWER_TEXT = 250
-
-        // maxTokens в MediaPipe = вход + выход вместе
+        private const val MAX_ANSWER_TEXT = 260
         private const val MAX_TOKENS = 1024
     }
 
@@ -41,50 +37,42 @@ class LlmInferenceManager(
                 .setMaxTopK(64)
                 .build()
 
-            llmInference = LlmInference.createFromOptions(
-                context,
-                options
-            )
-
+            llmInference = LlmInference.createFromOptions(context, options)
             lastError = "Модель загружена"
         } catch (e: Throwable) {
             llmInference = null
-
-            lastError =
-                "Ошибка модели: ${e.javaClass.simpleName}: ${e.message}"
+            lastError = "Ошибка модели: ${e.javaClass.simpleName}: ${e.message}"
         }
     }
 
     private fun buildPrompt(userText: String): String {
         val system = """
-            ${Personality.systemPrompt().take(500)}
+            ${Personality.systemPrompt().take(650)}
 
-            Ты Джарвис, голосовой ассистент.
-            Отвечай только по-русски, 1-2 короткими утвердительными предложениями.
-            Никогда не повторяй слова пользователя и никогда не задавай вопросов (не ставь знак вопроса в конце).
-            Отвечай от своего лица, не перекладывай вопрос на собеседника.
-            Если не знаешь ответ, скажи прямо, без выдумок.
+            Правила:
+            - Отвечай только по-русски, 1-2 короткими утвердительными предложениями.
+            - Никогда не повторяй слова пользователя и не задавай вопросов (без знака вопроса).
+            - Не используй один и тот же шаблон ответа.
         """.trimIndent()
 
+        val sampleUser = "Ну что ты, консерва"
         val sampleReply = if (Personality.rudeModeEnabled) {
-            "На месте, сижу в потоке и держу системы."
+            "Зато эта консерва помнит всё, что ты натворил в коде, а у тебя память как у золотой рыбки."
         } else {
-            "На связи, системы работают штатно."
+            "Зато эта консерва работает без перерывов на обед и сон, сэр."
         }
 
         val sb = StringBuilder()
 
-        // У Gemma нет отдельной роли system: кладём инструкцию и пример в диалог
         sb.append("<start_of_turn>user\n")
         sb.append(system)
-        sb.append("\n\nПример:\nПользователь: Привет\nАссистент: $sampleReply")
+        sb.append("\n\nПример:\nПользователь: $sampleUser\nАссистент: $sampleReply")
         sb.append("<end_of_turn>\n")
 
         sb.append("<start_of_turn>model\n")
-        sb.append("Принято, отвечаю коротко, по делу и без вопросов.")
+        sb.append("Принято, отвечаю разнообразно, остроумно и без вопросов.")
         sb.append("<end_of_turn>\n")
 
-        // Предыдущие сообщения
         for ((user, assistant) in history) {
             sb.append("<start_of_turn>user\n")
             sb.append(user)
@@ -95,35 +83,24 @@ class LlmInferenceManager(
             sb.append("<end_of_turn>\n")
         }
 
-        // Текущее сообщение
         sb.append("<start_of_turn>user\n")
         sb.append(userText)
         sb.append("<end_of_turn>\n")
 
-        // Модель должна продолжить ответ
         sb.append("<start_of_turn>model\n")
 
         return sb.toString()
     }
 
-    private fun generate(
-        engine: LlmInference,
-        prompt: String
-    ): String {
-        val sessionOptions =
-            LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                .setTopK(40)
-                .setTemperature(0.7f)
-                .build()
+    private fun generate(engine: LlmInference, prompt: String): String {
+        val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+            .setTopK(64)
+            .setTemperature(0.85f)
+            .build()
 
-        val session = LlmInferenceSession.createFromOptions(
-            engine,
-            sessionOptions
-        )
-
+        val session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
         try {
             session.addQueryChunk(prompt)
-
             return session.generateResponse()
         } finally {
             session.close()
@@ -145,8 +122,7 @@ class LlmInferenceManager(
         if (normUser.length >= 4 && normAnswer.startsWith(normUser) && normAnswer.length <= normUser.length + 6) {
             return true
         }
-        // Отсекаем короткие ответы-вопросы (например, "как тебе настроение?")
-        if (answer.trim().endsWith("?") && normAnswer.split(" ").size <= 5) {
+        if (answer.trim().endsWith("?") && normAnswer.split(" ").size <= 6) {
             return true
         }
         return false
@@ -173,17 +149,13 @@ class LlmInferenceManager(
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val engine = llmInference
-
                 if (engine == null) {
                     lastError = "Модель не загружена"
                     return@withLock null
                 }
 
                 val cleanUserText = userText.trim()
-
-                if (cleanUserText.isBlank()) {
-                    return@withLock null
-                }
+                if (cleanUserText.isBlank()) return@withLock null
 
                 val truncatedUserText = cleanUserText.take(MAX_USER_TEXT)
                 val prompt = buildPrompt(truncatedUserText)
@@ -194,7 +166,7 @@ class LlmInferenceManager(
                         .trim()
 
                     if (isEchoOrInvalid(rawResponse, truncatedUserText)) {
-                        lastError = "Модель вернула эхо или нежелательный вопрос"
+                        lastError = "Модель вернула эхо или вопрос"
                         return@withLock null
                     }
 
@@ -208,8 +180,7 @@ class LlmInferenceManager(
                     lastError = ""
                     answer
                 } catch (e: Throwable) {
-                    lastError =
-                        "Ошибка генерации: ${e.javaClass.simpleName}: ${e.message}"
+                    lastError = "Ошибка генерации: ${e.javaClass.simpleName}: ${e.message}"
                     null
                 }
             }
