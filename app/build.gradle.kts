@@ -47,7 +47,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.0")
 
     implementation("com.google.mediapipe:tasks-genai:0.10.27")
-    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-android:1.12.+")
+    implementation(files("libs/sherpa-onnx.aar"))
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
