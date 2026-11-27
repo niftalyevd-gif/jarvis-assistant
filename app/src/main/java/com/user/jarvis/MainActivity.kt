@@ -43,9 +43,9 @@ class MainActivity : AppCompatActivity() {
         attachedPhotoUri = uri
         attachedPhotoBar?.visibility = View.VISIBLE
         addImageMessageToChat(uri, isUser = true)
-        addTextMessageToChat("Фото прикреплено. Напишите в чат, что нужно сделать (например: «поменяй фон на ночной город» или «убери фон»).", isUser = false)
-    }
-
+        val displayText = text.removePrefix("__INTERRUPTED__").trim()
+addTextMessageToChat(displayText, isUser = true)
+JarvisCore.handleCommand(text)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -104,11 +104,14 @@ class MainActivity : AppCompatActivity() {
                     sphere?.setListening(false)
                     statusText?.text = "Джарвис готов"
                 } else {
-                    statusText?.text = "Слушаю..."
-                    sphere?.setListening(true)
-                    isListening = true
-                    voice?.startListening()
-                }
+    // Останавливаем озвучку, чтобы Джарвис освободил микрофон
+    JarvisCore.stopSpeaking()
+
+    statusText?.text = "Слушаю..."
+    sphere?.setListening(true)
+    isListening = true
+    voice?.startListening()
+}
             }
             findViewById<Button>(R.id.backgroundModeButton)?.setOnClickListener {
                 toggleBackgroundMode()
