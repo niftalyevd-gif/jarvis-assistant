@@ -15,6 +15,9 @@ object OfflineDialogEngine {
 
     var mode: String = "chat"
     var lastTopic: String = ""
+    
+    // Новая переменная для запоминания контекста
+    private var lastUserMessage: String = ""
 
     private val aiShips = mutableSetOf<String>()
     private val userShots = mutableSetOf<String>()
@@ -63,9 +66,19 @@ object OfflineDialogEngine {
         ))
     }
 
+    // Генератор случайных предложений (чтобы не зацикливаться)
+    private fun generateRandomPhrase(): String {
+        val greetings = listOf("Слушаю тебя внимательно.", "Интересная мысль.", "Продолжай, я весь внимание.", "Хм, а ведь ты прав.", "Занятно.")
+        val reactions = listOf("Давай обсудим это подробнее.", "Мне нужно больше контекста.", "А что ты сам об этом думаешь?", "Звучит как план.", "Не ожидал такого поворота.")
+        return greetings.random() + " " + reactions.random()
+    }
+
     fun generateReply(userText: String): String {
         val lower = userText.lowercase().trim()
         val rude = Personality.rudeModeEnabled
+        
+        // Запоминаем, что сказал пользователь (для контекста)
+        lastUserMessage = lower
 
         AssistantExtras.handleCommand(userText, rude)?.let { return pickUnique(listOf(it)) }
 
@@ -123,7 +136,6 @@ object OfflineDialogEngine {
         }
 
         if (mode == "number_guess") return handleNumberGuessTurn(lower, rude)
-
         if (matchesAny(lower, "кости", "в кости", "кубики", "брось кости", "сыграем в кости")) return startDiceGame(rude)
         if (mode == "dice") return handleDiceTurn(lower, rude)
 
@@ -273,6 +285,7 @@ object OfflineDialogEngine {
             )
 
             else -> {
+                // ЕСЛИ НИЧЕГО НЕ СОВПАЛО - ИСПОЛЬЗУЕМ ГЕНЕРАТОР
                 val clean = userText.trim().removeSuffix("?").removeSuffix(".")
                 pickUnique(
                     if (rude) listOf(
@@ -287,7 +300,8 @@ object OfflineDialogEngine {
                         "Ты сейчас с кем разговариваешь? Со мной или с холодильником?",
                         "Ладно, проехали. Давай о чём-нибудь другом.",
                         "Мне кажется, или ты пытаешься меня запутать?",
-                        "Не переживай, я всё запомнил. Даже то, что ты не хотел говорить."
+                        "Не переживай, я всё запомнил. Даже то, что ты не хотел говорить.",
+                        generateRandomPhrase() // Добавляем случайную фразу
                     ) else listOf(
                         "Принял к сведению ваше замечание насчёт «$clean», сэр.",
                         "Понял вас, сэр. Можем продолжить или поискать подробности в интернете.",
@@ -296,7 +310,8 @@ object OfflineDialogEngine {
                         "Благодарю за уточнение, сэр. Продолжаем работу.",
                         "Если я правильно понял, сэр, речь идёт о «$clean».",
                         "Хорошо, сэр. Ваша мысль принята.",
-                        "Принято, сэр. Что-то ещё?"
+                        "Принято, сэр. Что-то ещё?",
+                        generateRandomPhrase() // Добавляем случайную фразу
                     )
                 )
             }
