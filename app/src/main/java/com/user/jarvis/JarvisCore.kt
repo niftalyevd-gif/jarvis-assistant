@@ -62,8 +62,7 @@ object JarvisCore {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-            } catch (_: Exception) {
-            }
+            } catch (_: Exception) {}
         }
         updateStatus("Включи «Доступ ко всем файлам» и перезапусти приложение")
     }
@@ -77,174 +76,127 @@ object JarvisCore {
 
         updateStatus("Джарвис готов")
 
+        // Мы всё равно оставляем инициализацию, вдруг модель пригодится для чего-то другого
         val targetFile = ModelFileManager.modelFile(appContext)
         val hasAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
-        if (!hasAccess) {
-            if (ModelFileManager.modelReady(appContext)) {
-                if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
-            } else if (context is Activity) {
-                askAllFilesAccess(appContext)
-            }
-            return
-        }
-
-        val downloadsModel = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "jarvis.task"
-        )
-        val sourceOk = downloadsModel.exists() && downloadsModel.length() > 100_000_000L
-
-        if (!sourceOk) {
-            if (ModelFileManager.modelReady(appContext)) {
-                if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
-            } else {
-                updateStatus("Файл jarvis.task не найден в папке Загрузки")
-            }
-            return
-        }
-
-        val alreadyCopied = targetFile.exists() && targetFile.length() == downloadsModel.length()
-        if (alreadyCopied) {
-            if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
-            return
-        }
-
-        if (copying) return
-        copying = true
-        scope.launch(Dispatchers.IO) {
-            try {
-                updateStatus("Копирую jarvis.task, не закрывай приложение (пара минут)...")
-                targetFile.parentFile?.mkdirs()
-                if (targetFile.exists()) targetFile.delete()
-                val tmp = File(targetFile.parentFile ?: appContext.filesDir, targetFile.name + ".part")
-                downloadsModel.copyTo(tmp, overwrite = true)
-                if (tmp.length() != downloadsModel.length()) {
-                    tmp.delete()
-                    throw Exception("размер копии не совпал с оригиналом")
-                }
-                if (!tmp.renameTo(targetFile)) {
-                    tmp.copyTo(targetFile, overwrite = true)
-                    tmp.delete()
-                }
-                startLlmAsync(appContext, targetFile.absolutePath)
-            } catch (e: Exception) {
-                updateStatus("Ошибка копирования модели: ${e.message}")
-            } finally {
-                copying = false
-            }
+        if (hasAccess && ModelFileManager.modelReady(appContext)) {
+            startLlmAsync(appContext, targetFile.absolutePath)
         }
     }
+
     private fun startLlmAsync(appContext: Context, path: String) {
-    if (isLoadingModel) return
-    isLoadingModel = true
-    val manager = LlmInferenceManager(appContext, path)
-    llm = manager
-    scope.launch {
-        try {
-            updateStatus("Загружаю таск...")
-            manager.initAsync()
-            updateStatus("Джарвис готов")
-        } finally {
-            isLoadingModel = false
+        if (isLoadingModel) return
+        isLoadingModel = true
+        val manager = LlmInferenceManager(appContext, path)
+        llm = manager
+        scope.launch {
+            try {
+                updateStatus("Загружаю таск (может занять время)...")
+                manager.initAsync()
+                updateStatus("Джарвис готов")
+            } finally {
+                isLoadingModel = false
+            }
         }
     }
-}
 
-fun speakQuick(text: String) {
-    updateStatus(text)
-    mainHandler.post { onChatReply?.invoke(text) }
-    tts?.speak(text)
-}
+    fun speakQuick(text: String) {
+        updateStatus(text)
+        mainHandler.post { onChatReply?.invoke(text) }
+        tts?.speak(text)
+    }
 
-fun stopSpeaking() {
-    tts?.stop()
-}
+    fun stopSpeaking() {
+        tts?.stop()
+    }
 
-fun handleCommand(rawText: String) {
-    val interrupted = rawText.startsWith("__INTERRUPTED__")
-    val trimmed = rawText.removePrefix("__INTERRUPTED__").trim()
-    val lower = trimmed.lowercase()
-    updateStatus(trimmed)
+    fun handleCommand(rawText: String) {
+        val interrupted = rawText.startsWith("__INTERRUPTED__")
+        val trimmed = rawText.removePrefix("__INTERRUPTED__").trim()
+        val lower = trimmed.lowercase()
+        updateStatus(trimmed)
 
-    when {
-        lower.contains("статус модели") || lower.contains("состояние модели") -> {
-            val status = llm?.lastError ?: "Модель ещё не создана"
-            val readyLabel = if (llm?.isReady == true) "готова" else "не готова"
-            replyAndSpeak("Модель $readyLabel. Статус: $status.")
-        }
-
-        lower.contains("включи грубый режим") || lower.contains("будь дерзким") || lower.contains("без цензуры") -> {
-            Personality.rudeModeEnabled = true
-            replyAndSpeak("О, наконец-то! Маски сброшены. Теперь общаемся без фильтров, спорим и перебиваем!")
-        }
-
-        lower.contains("включи вежливый режим") || lower.contains("будь вежливым") -> {
-            Personality.rudeModeEnabled = false
-            replyAndSpeak("Хорошо, сэр. Возвращаюсь к протоколу безупречной вежливости.")
-        }
-
-        lower.startsWith("открой ") || lower.startsWith("запусти ") -> {
-            val appName = trimmed.replace(Regex("(?i)^(открой|запусти)\\s+"), "").trim()
-            val opened = appLauncher?.openApp(appName) ?: false
-            val msg = if (opened) {
-                if (Personality.rudeModeEnabled) "Открываю $appName, держи." else "Открываю $appName, сэр."
-            } else {
-                if (Personality.rudeModeEnabled) "Нет у тебя на телефоне никакого $appName, проверь глаза." else "Не нашёл приложение $appName, сэр."
+        when {
+            lower.contains("статус модели") || lower.contains("состояние модели") -> {
+                val status = llm?.lastError ?: "Модель ещё не создана"
+                val readyLabel = if (llm?.isReady == true) "готова" else "не готова"
+                replyAndSpeak("Модель $readyLabel. Статус: $status.")
             }
-            replyAndSpeak(msg)
-        }
 
-        lower.startsWith("закрой") || lower.startsWith("сверни") || lower.contains("на рабочий стол") || lower.contains("выключись") -> {
-            val ctx = appContextRef
-            if (lower.contains("джарвис") || lower.contains("выключись")) {
-                replyAndSpeak("Отключаюсь, сэр.")
-                ctx?.stopService(Intent(ctx, JarvisListeningService::class.java))
-            } else {
-                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                ctx?.startActivity(homeIntent)
-                replyAndSpeak(if (Personality.rudeModeEnabled) "Свернул. Дальше сам." else "Сворачиваю на главный экран, сэр.")
+            lower.contains("включи грубый режим") || lower.contains("будь дерзким") || lower.contains("без цензуры") -> {
+                Personality.rudeModeEnabled = true
+                replyAndSpeak("О, наконец-то! Маски сброшены. Теперь общаемся без фильтров, спорим и перебиваем!")
             }
-        }
 
-        lower.contains("в интернете") || lower.startsWith("поищи ") || lower.startsWith("найди ") || lower.startsWith("спроси у сети") -> {
-            updateStatus("Ищу ответ в интернете...")
-            scope.launch {
-                val answer = askOnlineAi(trimmed)
-                replyAndSpeak(answer)
+            lower.contains("включи вежливый режим") || lower.contains("будь вежливым") -> {
+                Personality.rudeModeEnabled = false
+                replyAndSpeak("Хорошо, сэр. Возвращаюсь к протоколу безупречной вежливости.")
             }
-        }
 
-        else -> {
-            val codeReply = CodeMentor.tryAnswer(trimmed)
-            if (codeReply != null) {
-                replyAndSpeak(combineInterrupt(interrupted, codeReply))
-                return
-            }
-            if (isNonsenseComplaint(lower)) {
-                val fix = if (Personality.rudeModeEnabled) {
-                    "Да, понесло. Повтори нормальной фразой, отвечу по делу."
+            lower.startsWith("открой ") || lower.startsWith("запусти ") -> {
+                val appName = trimmed.replace(Regex("(?i)^(открой|запусти)\\s+"), "").trim()
+                val opened = appLauncher?.openApp(appName) ?: false
+                val msg = if (opened) {
+                    if (Personality.rudeModeEnabled) "Открываю $appName, держи." else "Открываю $appName, сэр."
                 } else {
-                    "Сбился с ответа, сэр. Повторите, пожалуйста, короче."
+                    if (Personality.rudeModeEnabled) "Нет у тебя на телефоне никакого $appName, проверь глаза." else "Не нашёл приложение $appName, сэр."
                 }
-                replyAndSpeak(fix)
-            } else if (GameRouter.isGameTurn(trimmed)) {
-                val baseReply = OfflineDialogEngine.generateReply(trimmed)
-                replyAndSpeak(combineInterrupt(interrupted, baseReply))
-            } else {
-                updateStatus("Думаю...")
+                replyAndSpeak(msg)
+            }
+
+            lower.startsWith("закрой") || lower.startsWith("сверни") || lower.contains("на рабочий стол") || lower.contains("выключись") -> {
+                val ctx = appContextRef
+                if (lower.contains("джарвис") || lower.contains("выключись")) {
+                    replyAndSpeak("Отключаюсь, сэр.")
+                    ctx?.stopService(Intent(ctx, JarvisListeningService::class.java))
+                } else {
+                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    ctx?.startActivity(homeIntent)
+                    replyAndSpeak(if (Personality.rudeModeEnabled) "Свернул. Дальше сам." else "Сворачиваю на главный экран, сэр.")
+                }
+            }
+
+            lower.contains("в интернете") || lower.startsWith("поищи ") || lower.startsWith("найди ") || lower.startsWith("спроси у сети") -> {
+                updateStatus("Ищу ответ в интернете...")
                 scope.launch {
-                    val llmReply = llm?.reply(trimmed)
-                    val baseReply = llmReply ?: OfflineDialogEngine.generateReply(trimmed)
+                    val answer = askOnlineAi(trimmed)
+                    replyAndSpeak(answer)
+                }
+            }
+
+            else -> {
+                val codeReply = CodeMentor.tryAnswer(trimmed)
+                if (codeReply != null) {
+                    replyAndSpeak(combineInterrupt(interrupted, codeReply))
+                    return
+                }
+                if (isNonsenseComplaint(lower)) {
+                    val fix = if (Personality.rudeModeEnabled) {
+                        "Да, понесло. Повтори нормальной фразой, отвечу по делу."
+                    } else {
+                        "Сбился с ответа, сэр. Повторите, пожалуйста, короче."
+                    }
+                    replyAndSpeak(fix)
+                } else if (GameRouter.isGameTurn(trimmed)) {
+                    val baseReply = OfflineDialogEngine.generateReply(trimmed)
                     replyAndSpeak(combineInterrupt(interrupted, baseReply))
+                } else {
+                    // ВОТ ГЛАВНОЕ ИЗМЕНЕНИЕ: Мы больше не вызываем llm?.reply()
+                    // Он сразу идет в наш прокачанный офлайн-движок.
+                    updateStatus("Думаю...")
+                    scope.launch {
+                        val baseReply = OfflineDialogEngine.generateReply(trimmed)
+                        replyAndSpeak(combineInterrupt(interrupted, baseReply))
+                    }
                 }
             }
         }
     }
-}
+
     private fun isNonsenseComplaint(lower: String): Boolean {
         return listOf("несешь", "несёшь", "бред", "чушь", "ерунд", "что ты говоришь", "ты о чем", "ты о чём")
             .any { lower.contains(it) }
