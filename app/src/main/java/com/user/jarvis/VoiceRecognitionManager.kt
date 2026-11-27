@@ -1,4 +1,3 @@
-
 package com.user.jarvis
 
 import android.annotation.SuppressLint
@@ -15,7 +14,7 @@ import android.speech.SpeechRecognizer
 class VoiceRecognitionManager(
     context: Context,
     private val onResult: (String) -> Unit,
-    private val onError: () -> Unit,
+    private val onError: (Boolean) -> Unit,
     private val onRmsLevel: ((Float) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
@@ -30,84 +29,9 @@ class VoiceRecognitionManager(
     private val audio =
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    private val prefs =
-        appContext.getSharedPreferences("jarvis_audio", Context.MODE_PRIVATE)
-
-    private val beepStreams = intArrayOf(
-        AudioManager.STREAM_NOTIFICATION,
-        AudioManager.STREAM_SYSTEM
-    )
-
-    private val mutedByUs = mutableSetOf<Int>()
-
-    private fun cleanupStuckMute() {
-        if (prefs.getBoolean("muted", false)) {
-            for (stream in beepStreams) {
-                try {
-                    audio.adjustStreamVolume(
-                        stream,
-                        AudioManager.ADJUST_UNMUTE,
-                        0
-                    )
-                } catch (_: Exception) {
-                }
-            }
-
-            prefs.edit()
-                .putBoolean("muted", false)
-                .apply()
-        }
-    }
-
-    private fun muteBeep() {
-        for (stream in beepStreams) {
-            if (mutedByUs.contains(stream)) continue
-
-            try {
-                if (!audio.isStreamMute(stream)) {
-                    audio.adjustStreamVolume(
-                        stream,
-                        AudioManager.ADJUST_MUTE,
-                        0
-                    )
-                    mutedByUs.add(stream)
-                }
-            } catch (_: Exception) {
-            }
-        }
-
-        if (mutedByUs.isNotEmpty()) {
-            prefs.edit()
-                .putBoolean("muted", true)
-                .apply()
-        }
-    }
-
-    private fun unmuteBeep() {
-        if (mutedByUs.isEmpty()) return
-
-        for (stream in mutedByUs) {
-            try {
-                audio.adjustStreamVolume(
-                    stream,
-                    AudioManager.ADJUST_UNMUTE,
-                    0
-                )
-            } catch (_: Exception) {
-            }
-        }
-
-        mutedByUs.clear()
-
-        prefs.edit()
-            .putBoolean("muted", false)
-            .apply()
-    }
-
     private val interruptRunnable = Runnable {
         if (Personality.rudeModeEnabled && listening) {
             wasInterrupted = true
-
             try {
                 recognizer?.stopListening()
             } catch (_: Exception) {
@@ -121,17 +45,14 @@ class VoiceRecognitionManager(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE,
                 "ru-RU"
             )
-
             putExtra(
                 RecognizerIntent.EXTRA_PARTIAL_RESULTS,
                 true
             )
-
             putExtra(
                 RecognizerIntent.EXTRA_MAX_RESULTS,
                 1
@@ -143,14 +64,10 @@ class VoiceRecognitionManager(
         override fun onReadyForSpeech(params: Bundle?) {
             listening = true
             wasInterrupted = false
-
             handler.removeCallbacks(interruptRunnable)
 
             if (Personality.rudeModeEnabled) {
-                handler.postDelayed(
-                    interruptRunnable,
-                    4500L
-                )
+                handler.postDelayed(interruptRunnable, 4500L)
             }
         }
 
@@ -159,14 +76,11 @@ class VoiceRecognitionManager(
         }
 
         override fun onRmsChanged(rmsdB: Float) {
-            val normalized =
-                ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-
+            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
             onRmsLevel?.invoke(normalized)
         }
 
-        override fun onBufferReceived(buffer: ByteArray?) {
-        }
+        override fun onBufferReceived(buffer: ByteArray?) {}
 
         override fun onEndOfSpeech() {
             handler.removeCallbacks(interruptRunnable)
@@ -175,8 +89,8 @@ class VoiceRecognitionManager(
         override fun onError(error: Int) {
             handler.removeCallbacks(interruptRunnable)
             listening = false
-
-            onError()
+            releaseRecognizer()
+            onError(audio.isMusicActive)
         }
 
         override fun onResults(results: Bundle?) {
@@ -184,15 +98,15 @@ class VoiceRecognitionManager(
             listening = false
 
             val text = results
-                ?.getStringArrayList(
-                    SpeechRecognizer.RESULTS_RECOGNITION
-                )
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
                 .orEmpty()
                 .trim()
 
+            releaseRecognizer()
+
             if (text.isBlank()) {
-                onError()
+                onError(audio.isMusicActive)
                 return
             }
 
@@ -204,18 +118,22 @@ class VoiceRecognitionManager(
             }
         }
 
-        override fun onPartialResults(partialResults: Bundle?) {
-        }
+        override fun onPartialResults(partialResults: Bundle?) {}
 
-        override fun onEvent(
-            eventType: Int,
-            params: Bundle?
-        ) {
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    fun isInPhoneCall(): Boolean {
+        return when (audio.mode) {
+            AudioManager.MODE_IN_CALL,
+            AudioManager.MODE_IN_COMMUNICATION,
+            AudioManager.MODE_RINGTONE -> true
+            else -> false
         }
     }
 
-    init {
-        cleanupStuckMute()
+    fun isMediaPlaying(): Boolean {
+        return audio.isMusicActive
     }
 
     private fun releaseRecognizer() {
@@ -223,75 +141,53 @@ class VoiceRecognitionManager(
             recognizer?.cancel()
         } catch (_: Exception) {
         }
-
         try {
             recognizer?.destroy()
         } catch (_: Exception) {
         }
-
         recognizer = null
         listening = false
     }
 
     @SuppressLint("MissingPermission")
-    private fun startGoogle() {
-        if (beepEnabled) {
-            unmuteBeep()
-        } else {
-            muteBeep()
+    fun startListening() {
+        handler.removeCallbacks(interruptRunnable)
+
+        if (isInPhoneCall()) {
+            releaseRecognizer()
+            onError(true)
+            return
         }
 
         releaseRecognizer()
 
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onError()
+            onError(audio.isMusicActive)
             return
         }
 
         try {
-            val r = SpeechRecognizer.createSpeechRecognizer(
-                appContext
-            )
-
+            val r = SpeechRecognizer.createSpeechRecognizer(appContext)
             r.setRecognitionListener(listener)
-
             recognizer = r
             wasInterrupted = false
-
             r.startListening(recognizerIntent)
-
         } catch (_: Exception) {
             releaseRecognizer()
-            onError()
+            onError(audio.isMusicActive)
         }
-    }
-
-    fun startListening() {
-        handler.removeCallbacks(interruptRunnable)
-
-        // Sherpa временно отключён.
-        // Используем системное распознавание речи.
-        startGoogle()
     }
 
     fun cancel() {
         handler.removeCallbacks(interruptRunnable)
-
         wasInterrupted = false
         listening = false
-
-        try {
-            recognizer?.cancel()
-        } catch (_: Exception) {
-        }
+        releaseRecognizer()
     }
 
     fun destroy() {
         handler.removeCallbacks(interruptRunnable)
-
         listening = false
-
         releaseRecognizer()
-        unmuteBeep()
     }
 }
