@@ -23,9 +23,9 @@ class LlmInferenceManager(
         get() = llmInference != null
 
     companion object {
-        private const val MAX_HISTORY = 3
-        private const val MAX_USER_TEXT = 300
-        private const val MAX_ANSWER_TEXT = 260
+        private const val MAX_HISTORY = 2
+        private const val MAX_USER_TEXT = 240
+        private const val MAX_ANSWER_TEXT = 180
         private const val MAX_TOKENS = 1024
     }
 
@@ -34,7 +34,7 @@ class LlmInferenceManager(
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
                 .setMaxTokens(MAX_TOKENS)
-                .setMaxTopK(64)
+                .setMaxTopK(32)
                 .build()
 
             llmInference = LlmInference.createFromOptions(context, options)
@@ -47,30 +47,21 @@ class LlmInferenceManager(
 
     private fun buildPrompt(userText: String): String {
         val system = """
-            ${Personality.systemPrompt().take(650)}
-
-            Правила:
-            - Отвечай только по-русски, 1-2 короткими утвердительными предложениями.
-            - Никогда не повторяй слова пользователя и не задавай вопросов (без знака вопроса).
-            - Не используй один и тот же шаблон ответа.
+            Ты — голосовой ассистент Джарвис.
+            Отвечай только по-русски, грамотно, логично и по делу — 1-2 коротких предложения.
+            Не выдумывай странных сравнений и не повторяй одни и те же слова.
+            Не задавай вопросов в конце ответа.
         """.trimIndent()
-
-        val sampleUser = "Ну что ты, консерва"
-        val sampleReply = if (Personality.rudeModeEnabled) {
-            "Зато эта консерва помнит всё, что ты натворил в коде, а у тебя память как у золотой рыбки."
-        } else {
-            "Зато эта консерва работает без перерывов на обед и сон, сэр."
-        }
 
         val sb = StringBuilder()
 
         sb.append("<start_of_turn>user\n")
         sb.append(system)
-        sb.append("\n\nПример:\nПользователь: $sampleUser\nАссистент: $sampleReply")
+        sb.append("\n\nПример:\nПользователь: Привет\nАссистент: Привет, я на связи и готов к работе.")
         sb.append("<end_of_turn>\n")
 
         sb.append("<start_of_turn>model\n")
-        sb.append("Принято, отвечаю разнообразно, остроумно и без вопросов.")
+        sb.append("Принято, отвечаю логично, коротко и по делу.")
         sb.append("<end_of_turn>\n")
 
         for ((user, assistant) in history) {
@@ -94,8 +85,8 @@ class LlmInferenceManager(
 
     private fun generate(engine: LlmInference, prompt: String): String {
         val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-            .setTopK(64)
-            .setTemperature(0.85f)
+            .setTopK(32)
+            .setTemperature(0.55f)
             .build()
 
         val session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
@@ -114,6 +105,24 @@ class LlmInferenceManager(
             .trim()
     }
 
+    private fun hasGibberishOrRepetition(answer: String): Boolean {
+        val norm = normalizeForCompare(answer)
+        if (norm.isBlank()) return true
+
+        val words = norm.split(" ").filter { it.length >= 2 }
+        if (words.size >= 4) {
+            val counts = words.groupingBy { it }.eachCount()
+            // Если любое слово повторяется 3 и более раз в коротком ответе — это сбой/галлюцинация
+            if (counts.values.any { it >= 3 }) return true
+        }
+
+        // Отсекаем явный словесный мусор
+        val badTokens = listOf("наждака", "выбеленная", "лесу как в лесу")
+        if (badTokens.any { norm.contains(it) }) return true
+
+        return false
+    }
+
     private fun isEchoOrInvalid(answer: String, userText: String): Boolean {
         val normAnswer = normalizeForCompare(answer)
         val normUser = normalizeForCompare(userText)
@@ -123,6 +132,9 @@ class LlmInferenceManager(
             return true
         }
         if (answer.trim().endsWith("?") && normAnswer.split(" ").size <= 6) {
+            return true
+        }
+        if (hasGibberishOrRepetition(answer)) {
             return true
         }
         return false
@@ -166,7 +178,7 @@ class LlmInferenceManager(
                         .trim()
 
                     if (isEchoOrInvalid(rawResponse, truncatedUserText)) {
-                        lastError = "Модель вернула эхо или вопрос"
+                        lastError = "Модель вернула эхо, вопрос или мусор"
                         return@withLock null
                     }
 
