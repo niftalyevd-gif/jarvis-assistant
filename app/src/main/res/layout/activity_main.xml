@@ -28,15 +28,15 @@
             android:textSize="14sp"
             android:fontFamily="monospace" />
 
-        <TextView
+        <!-- Нормальная иконка шестеренки -->
+        <ImageView
             android:id="@+id/settingsButton"
             android:layout_width="40dp"
             android:layout_height="40dp"
-            android:gravity="center"
-            android:text="⚙"
-            android:textColor="@color/neon_cyan"
-            android:textSize="22sp"
-            android:background="@drawable/outline_button_background" />
+            android:padding="8dp"
+            android:src="@android:drawable/ic_menu_manage"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            app:tint="@color/neon_cyan" />
     </LinearLayout>
 
     <ScrollView
@@ -59,6 +59,7 @@
             android:paddingBottom="120dp" />
     </ScrollView>
 
+    <!-- Сфера теперь может свободно двигаться -->
     <com.user.jarvis.ParticleSphereView
         android:id="@+id/particleSphere"
         android:layout_width="260dp"
