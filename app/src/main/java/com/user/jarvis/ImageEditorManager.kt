@@ -23,9 +23,8 @@ import java.util.concurrent.TimeUnit
 
 object ImageEditorManager {
 
-    // Бесплатный токен Hugging Face (можно получить за 1 минуту на huggingface.co -> Settings -> Access Tokens)
-    // Нужен для редактирования вашего фото (замена фона / одежды).
-    private const val HF_FREE_TOKEN = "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"
+    // Бесплатный токен Hugging Face: huggingface.co -> Settings -> Access Tokens, тип Read.
+    private const val HF_FREE_TOKEN = ""
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
@@ -53,6 +52,7 @@ object ImageEditorManager {
                 val encoded = URLEncoder.encode(englishPrompt, "UTF-8")
                 val seed = (1000..999999).random()
                 val url = "https://image.pollinations.ai/prompt/$encoded?width=768&height=768&nologo=true&seed=$seed"
+
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "Mozilla/5.0")
@@ -87,7 +87,7 @@ object ImageEditorManager {
 
                 val resultBytes = if (isRemoveBgOnly) {
                     callHuggingFaceBinaryModel(
-                        modelUrl = "https://huggingface.co",
+                        modelUrl = "https://router.huggingface.co/hf-inference/models/briaai/RMBG-1.4",
                         imageBytes = compressedBytes
                     )
                 } else {
@@ -115,7 +115,7 @@ object ImageEditorManager {
             if (clean.isBlank()) return "futuristic assistant portrait"
 
             val encoded = URLEncoder.encode(clean, "UTF-8")
-            val url = "https://googleapis.com"
+            val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=$encoded"
             val req = Request.Builder().url(url).get().build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: return clean
@@ -132,12 +132,12 @@ object ImageEditorManager {
         val builder = Request.Builder()
             .url(modelUrl)
             .post(imageBytes.toRequestBody("image/jpeg".toMediaType()))
-        if (HF_FREE_TOKEN.isNotBlank()) {
+        if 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 {
             builder.addHeader("Authorization", "Bearer $HF_FREE_TOKEN")
         }
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
-                throw Exception("Нужен бесплатный HF токен или сервер занят (код ${response.code})")
+                throw Exception(hfError(response.code))
             }
             return response.body?.bytes() ?: throw Exception("Пустой ответ от сервера")
         }
@@ -155,7 +155,7 @@ object ImageEditorManager {
         }
 
         val builder = Request.Builder()
-            .url("https://huggingface.co")
+            .url("https://router.huggingface.co/hf-inference/models/timbrooks/instruct-pix2pix")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
 
         if (HF_FREE_TOKEN.isNotBlank()) {
@@ -164,10 +164,17 @@ object ImageEditorManager {
 
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
-                throw Exception("Для редактирования фото вставьте бесплатный HF токен в ImageEditorManager (код ${response.code})")
+                throw Exception(hfError(response.code))
             }
             return response.body?.bytes() ?: throw Exception("Пустой ответ от AI-редактора")
         }
+    }
+
+    private fun hfError(code: Int): String {
+        if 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 {
+            return "Токен пустой. В ImageEditorManager.kt впиши HF_FREE_TOKEN. Токен берётся на huggingface.co/settings/tokens, тип Read."
+        }
+        return "Hugging Face ответил кодом $code. Проверь токен или подожди, модель ещё грузится."
     }
 
     private fun compressUriToJpeg(context: Context, uri: Uri): ByteArray? {
