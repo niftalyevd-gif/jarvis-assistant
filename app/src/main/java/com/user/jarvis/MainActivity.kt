@@ -12,19 +12,22 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import kotlinx.coroutines.launch
 import kotlin.system.exitProcess
 
@@ -37,10 +40,15 @@ class MainActivity : AppCompatActivity() {
     private var chatScrollView: ScrollView? = null
     private var chatInput: EditText? = null
     private var attachedPhotoBar: LinearLayout? = null
+    private var settingsButton: ImageView? = null
 
     private var isListening = false
     private var backgroundModeOn = false
     private var attachedPhotoUri: Uri? = null
+
+    // Переменные для анимации сферы
+    private var isChatVisible = true
+    private var originalSphereTranslationY = 0f
 
     private val pickPhotoForChat =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -68,6 +76,7 @@ class MainActivity : AppCompatActivity() {
             chatScrollView = findViewById(R.id.chatScrollView)
             chatInput = findViewById(R.id.chatInput)
             attachedPhotoBar = findViewById(R.id.attachedPhotoBar)
+            settingsButton = findViewById(R.id.settingsButton)
 
             val permissionsNeeded = mutableListOf<String>()
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -125,8 +134,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            findViewById<TextView>(R.id.settingsButton)?.setOnClickListener { showSettingsDialog() }
-            chatInput?.setOnFocusChangeListener { _, hasFocus -> sphere?.setCompact(hasFocus) }
+            settingsButton?.setOnClickListener { showSettingsBottomSheet() }
+            
+            // Слушаем фокус поля ввода для анимации сферы
+            chatInput?.setOnFocusChangeListener { _, hasFocus ->
+                animateSphereForChat(hasFocus)
+            }
+
             findViewById<Button>(R.id.attachPhotoButton)?.setOnClickListener { pickPhotoForChat.launch("image/*") }
             findViewById<TextView>(R.id.removePhotoBtn)?.setOnClickListener {
                 attachedPhotoUri = null
@@ -142,6 +156,11 @@ class MainActivity : AppCompatActivity() {
 
             syncBackgroundButtonState()
             addTextMessageToChat("Системы онлайн, сэр. Можете говорить или писать сюда.", isUser = false)
+            
+            // Изначально сфера в центре, чат скрыт (по твоему запросу)
+            chatScrollView?.visibility = View.INVISIBLE
+            isChatVisible = false
+
         } catch (e: Exception) {
             CrashLogger.log("ОШИБКА В ONCREATE", e)
             val errorView = TextView(this).apply {
@@ -151,6 +170,35 @@ class MainActivity : AppCompatActivity() {
             }
             setContentView(errorView)
         }
+    }
+
+    // Анимация сферы
+    private fun animateSphereForChat(hasFocus: Boolean) {
+        val s = sphere ?: return
+        val targetTranslationY: Float
+        val targetScale: Float
+
+        if (hasFocus) {
+            // Поле ввода в фокусе (клавиатура открыта) - сфера уменьшается и уезжает вверх
+            targetTranslationY = -s.height * 0.6f // Поднимаем вверх
+            targetScale = 0.5f // Уменьшаем
+            chatScrollView?.visibility = View.VISIBLE
+            isChatVisible = true
+        } else {
+            // Поле ввода не в фокусе - сфера возвращается в центр и увеличивается
+            targetTranslationY = 0f // В центр
+            targetScale = 1f // Обычный размер
+            chatScrollView?.visibility = View.INVISIBLE
+            isChatVisible = false
+        }
+
+        s.animate()
+            .translationY(targetTranslationY)
+            .scaleX(targetScale)
+            .scaleY(targetScale)
+            .setDuration(400)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     override fun onResume() {
@@ -171,25 +219,43 @@ class MainActivity : AppCompatActivity() {
         backgroundModeOn = isListeningServiceRunning()
     }
 
-    private fun showSettingsDialog() {
+    // Выезжающая панель настроек
+    private fun showSettingsBottomSheet() {
         syncBackgroundButtonState()
-        val bgLabel = if (backgroundModeOn) "Фоновый режим: выключить" else "Фоновый режим: включить"
-        val toneLabel = if (Personality.rudeModeEnabled) "Тон: вежливый" else "Тон: дерзкий"
-        AlertDialog.Builder(this)
-            .setTitle("Настройки")
-            .setItems(arrayOf(bgLabel, toneLabel)) { _, which ->
-                when (which) {
-                    0 -> toggleBackgroundMode()
-                    1 -> {
-                        Personality.rudeModeEnabled = !Personality.rudeModeEnabled
-                        val msg = if (Personality.rudeModeEnabled) "Дерзкий режим включён." else "Вежливый режим, сэр."
-                        addTextMessageToChat(msg, isUser = false)
-                        JarvisCore.speakQuick(msg)
-                    }
-                }
+        val bottomSheetDialog = BottomSheetDialog(this)
+        val sheetView = layoutInflater.inflate(R.layout.sheet_settings, null)
+        bottomSheetDialog.setContentView(sheetView)
+
+        val switchBackground = sheetView.findViewById<Switch>(R.id.switchBackground)
+        val switchRude = sheetView.findViewById<Switch>(R.id.switchRude)
+        val seekVolume = sheetView.findViewById<SeekBar>(R.id.seekVolume)
+        val btnClose = sheetView.findViewById<Button>(R.id.btnCloseSheet)
+
+        switchBackground.isChecked = backgroundModeOn
+        switchRude.isChecked = Personality.rudeModeEnabled
+        seekVolume.progress = 100 // Можно привязать к реальной громкости TTS
+
+        switchBackground.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != backgroundModeOn) toggleBackgroundMode()
+        }
+
+        switchRude.setOnCheckedChangeListener { _, isChecked ->
+            Personality.rudeModeEnabled = isChecked
+            val msg = if (isChecked) "Дерзкий режим включён." else "Вежливый режим, сэр."
+            addTextMessageToChat(msg, isUser = false)
+            JarvisCore.speakQuick(msg)
+        }
+
+        seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                // Здесь можно добавить регулировку громкости, если TTS поддерживает
             }
-            .setNegativeButton("Закрыть", null)
-            .show()
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        btnClose.setOnClickListener { bottomSheetDialog.dismiss() }
+        bottomSheetDialog.show()
     }
 
     private fun processUserMessage(text: String) {
