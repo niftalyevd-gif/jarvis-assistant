@@ -133,8 +133,8 @@ object ImageEditorManager {
             .url(modelUrl)
             .post(imageBytes.toRequestBody("image/jpeg".toMediaType()))
         if (HF_FREE_TOKEN.isNotBlank()) {
-    builder.addHeader("Authorization", "Bearer $HF_FREE_TOKEN")
-}
+            builder.addHeader("Authorization", "Bearer $HF_FREE_TOKEN")
+        }
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw Exception(hfError(response.code))
@@ -171,9 +171,7 @@ object ImageEditorManager {
     }
 
     private fun hfError(code: Int): String {
-        if (HF_FREE_TOKEN.isNotBlank()) {
-    builder.addHeader("Authorization", "Bearer $HF_FREE_TOKEN")
-} 
+        if (HF_FREE_TOKEN.isBlank()) {
             return "Токен пустой. В ImageEditorManager.kt впиши HF_FREE_TOKEN. Токен берётся на huggingface.co/settings/tokens, тип Read."
         }
         return "Hugging Face ответил кодом $code. Проверь токен или подожди, модель ещё грузится."
