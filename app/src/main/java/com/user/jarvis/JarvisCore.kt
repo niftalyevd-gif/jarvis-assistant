@@ -150,7 +150,9 @@ object JarvisCore {
         updateStatus(text)
         tts?.speak(text)
     }
-
+fun stopSpeaking() {
+    tts?.stop()
+}
     fun handleCommand(rawText: String) {
         val interrupted = rawText.startsWith("__INTERRUPTED__")
         val trimmed = rawText.removePrefix("__INTERRUPTED__").trim()
