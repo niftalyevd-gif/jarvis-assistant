@@ -2,6 +2,7 @@ package com.user.jarvis
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,17 +17,77 @@ class VoiceRecognitionManager(
     private val onRmsLevel: ((Float) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
-    private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
-    var wasInterrupted = false
-        private set
+    private var recognizer: SpeechRecognizer? = null
+    private var wasInterrupted = false
+
+    // true: системный звук «дулу» включён; false: заглушён (для фонового режима)
+    var beepEnabled: Boolean = true
+
+    private val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val prefs = appContext.getSharedPreferences("jarvis_audio", Context.MODE_PRIVATE)
+    private val beepStreams = intArrayOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM)
+    private val mutedByUs = mutableSetOf<Int>()
+
+    companion object {
+        @Volatile
+        private var cleaned = false
+    }
+
+    init {
+        cleanupStuckMute()
+    }
+
+    // Если приложение когда-то убили с заглушёнными звуками, возвращаем их при запуске
+    private fun cleanupStuckMute() {
+        if (cleaned) return
+        cleaned = true
+        if (prefs.getBoolean("muted", false)) {
+            for (s in beepStreams) {
+                try {
+                    audio.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, 0)
+                } catch (_: Exception) {
+                }
+            }
+            prefs.edit().putBoolean("muted", false).apply()
+        }
+    }
+
+    private fun muteBeep() {
+        for (s in beepStreams) {
+            if (mutedByUs.contains(s)) continue
+            try {
+                if (!audio.isStreamMute(s)) {
+                    audio.adjustStreamVolume(s, AudioManager.ADJUST_MUTE, 0)
+                    mutedByUs.add(s)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (mutedByUs.isNotEmpty()) {
+            prefs.edit().putBoolean("muted", true).apply()
+        }
+    }
+
+    private fun unmuteBeep() {
+        if (mutedByUs.isEmpty()) return
+        for (s in mutedByUs) {
+            try {
+                audio.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, 0)
+            } catch (_: Exception) {
+            }
+        }
+        mutedByUs.clear()
+        prefs.edit().putBoolean("muted", false).apply()
+    }
 
     private val interruptRunnable = Runnable {
         if (Personality.rudeModeEnabled) {
             wasInterrupted = true
             try {
                 recognizer?.stopListening()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -36,59 +97,81 @@ class VoiceRecognitionManager(
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     }
 
-    init {
-        if (SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        wasInterrupted = false
-                        handler.removeCallbacks(interruptRunnable)
-                        if (Personality.rudeModeEnabled) {
-                            handler.postDelayed(interruptRunnable, 4500L)
-                        }
-                    }
-
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                        onRmsLevel?.invoke(normalized)
-                    }
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        handler.removeCallbacks(interruptRunnable)
-                    }
-                    override fun onError(error: Int) {
-                        handler.removeCallbacks(interruptRunnable)
-                        onError()
-                    }
-                    override fun onResults(results: Bundle?) {
-                        handler.removeCallbacks(interruptRunnable)
-                        val text = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            .orEmpty()
-                        if (text.isNotBlank()) {
-                            if (wasInterrupted) {
-                                wasInterrupted = false
-                                onResult("__INTERRUPTED__$text")
-                            } else {
-                                onResult(text)
-                            }
-                        } else {
-                            onError()
-                        }
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            wasInterrupted = false
+            handler.removeCallbacks(interruptRunnable)
+            if (Personality.rudeModeEnabled) {
+                handler.postDelayed(interruptRunnable, 4500L)
             }
         }
+
+        override fun onBeginningOfSpeech() {}
+
+        override fun onRmsChanged(rmsdB: Float) {
+            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            onRmsLevel?.invoke(normalized)
+        }
+
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {
+            handler.removeCallbacks(interruptRunnable)
+        }
+
+        override fun onError(error: Int) {
+            handler.removeCallbacks(interruptRunnable)
+            this@VoiceRecognitionManager.onError()
+        }
+
+        override fun onResults(results: Bundle?) {
+            handler.removeCallbacks(interruptRunnable)
+            val text = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                .orEmpty()
+            if (text.isNotBlank()) {
+                if (wasInterrupted) {
+                    wasInterrupted = false
+                    this@VoiceRecognitionManager.onResult("__INTERRUPTED__$text")
+                } else {
+                    this@VoiceRecognitionManager.onResult(text)
+                }
+            } else {
+                this@VoiceRecognitionManager.onError()
+            }
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {}
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun releaseRecognizer() {
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        recognizer = null
     }
 
     fun startListening() {
+        handler.removeCallbacks(interruptRunnable)
+        if (beepEnabled) unmuteBeep() else muteBeep()
+        releaseRecognizer()
+
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            onError()
+            return
+        }
         try {
-            recognizer?.startListening(recognizerIntent)
+            val r = SpeechRecognizer.createSpeechRecognizer(appContext)
+            r.setRecognitionListener(listener)
+            recognizer = r
+            wasInterrupted = false
+            r.startListening(recognizerIntent)
         } catch (_: Exception) {
+            releaseRecognizer()
             onError()
         }
     }
@@ -97,13 +180,13 @@ class VoiceRecognitionManager(
         handler.removeCallbacks(interruptRunnable)
         try {
             recognizer?.cancel()
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
     }
 
     fun destroy() {
         handler.removeCallbacks(interruptRunnable)
-        try {
-            recognizer?.destroy()
-        } catch (_: Exception) {}
+        releaseRecognizer()
+        unmuteBeep()
     }
 }
