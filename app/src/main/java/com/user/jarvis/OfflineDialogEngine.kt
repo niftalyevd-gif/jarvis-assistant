@@ -1,4 +1,3 @@
-
 package com.user.jarvis
 
 object OfflineDialogEngine {
@@ -28,7 +27,7 @@ object OfflineDialogEngine {
         val rude = Personality.rudeModeEnabled
 
         if (lastTopic == "coding_question" &&
-            matchesAny(lower, "да", "пишу", "делаю", "код", "чиню")
+            matchesAny(lower, "да", "пишу", "делаю", "чиню", "собираю")
         ) {
             lastTopic = ""
             return if (rude) {
@@ -64,6 +63,7 @@ object OfflineDialogEngine {
             )
         ) {
             mode = "chat"
+            lastTopic = ""
             return if (rude) {
                 "Слился? Ладно, закрываю морской бой. О чём теперь потрещим?"
             } else {
@@ -221,20 +221,30 @@ object OfflineDialogEngine {
 
             matchesAny(
                 lower,
+                "загадай загадку",
+                "загадка",
+                "загадку",
+                "проверь меня"
+            ) -> {
+                lastTopic = "riddle_wait"
+                if (rude) {
+                    "Ну давай, шевели извилинами: приходит ночью без приглашения, портит всё настроение, но исчезает, если перезагрузить телефон или закомментить строку. Что это?"
+                } else {
+                    "С удовольствием, сэр. Что появляется в коде без приглашения, заставляет думать часами, но исчезает после одной правильной правки?"
+                }
+            }
+
+            matchesAny(
+                lower,
                 "программир",
-                "код",
                 "котлин",
                 "kotlin",
                 "python",
                 "питон",
                 "андроид",
                 "android",
-                "баг",
-                "ошибк",
                 "гитхаб",
-                "github",
-                "сборк",
-                "apk"
+                "github"
             ) -> {
                 lastTopic = "coding_question"
                 pickUnique(
@@ -249,20 +259,6 @@ object OfflineDialogEngine {
                         "Всегда готов обсудить код и архитектуру, сэр. Какая задача сейчас стоит перед вами?"
                     )
                 )
-            }
-
-            matchesAny(
-                lower,
-                "загадк",
-                "вопрос",
-                "проверь меня"
-            ) -> {
-                lastTopic = "riddle_wait"
-                if (rude) {
-                    "Ну давай, шевели извилинами: приходит ночью без приглашения, портит всё настроение, но исчезает, если перезагрузить телефон или закомментить строку. Что это?"
-                } else {
-                    "С удовольствием, сэр. Что появляется в коде без приглашения, заставляет думать часами, но исчезает после одной правильной правки?"
-                }
             }
 
             matchesAny(
@@ -350,11 +346,11 @@ object OfflineDialogEngine {
             .replace("три", "3")
             .replace("четыре", "4")
             .replace("пять", "5")
-            .replace("a", "а")
-            .replace("b", "б")
-            .replace("c", "в")
-            .replace("d", "г")
-            .replace("e", "д")
+            .replace(Regex("(?<![а-яёa-z])a(?=\\s*[1-5])"), "а")
+            .replace(Regex("(?<![а-яёa-z])b(?=\\s*[1-5])"), "б")
+            .replace(Regex("(?<![а-яёa-z])c(?=\\s*[1-5])"), "в")
+            .replace(Regex("(?<![а-яёa-z])d(?=\\s*[1-5])"), "г")
+            .replace(Regex("(?<![а-яёa-z])e(?=\\s*[1-5])"), "д")
 
         val match = Regex("([абвгд])\\s*([1-5])")
             .find(normalized) ?: return null
@@ -387,11 +383,9 @@ object OfflineDialogEngine {
         }
 
         var aiTarget: String
-
         do {
             aiTarget = "${letters.random()}${(1..5).random()}"
         } while (aiShots.contains(aiTarget))
-
         aiShots.add(aiTarget)
 
         val hitText = if (hit) {
@@ -408,7 +402,7 @@ object OfflineDialogEngine {
             }
         }
 
-        return "$hitText Мой ответный выстрел — ${aiTarget.uppercase()}! Попал? Называй свой следующий ход."
+        return "$hitText Мой ответный выстрел — ${aiTarget.uppercase()}! Называй свой следующий ход."
     }
 
     private fun pickUnique(options: List<String>): String {
