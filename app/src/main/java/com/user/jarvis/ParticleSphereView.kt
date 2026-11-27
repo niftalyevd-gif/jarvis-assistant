@@ -31,7 +31,7 @@ class ParticleSphereView @JvmOverloads constructor(
     private var targetScale = 1f
     private var isListening = false
     private var breathPhase = 0f
-
+private var compact = false
     init {
         val goldenAngle = Math.PI * (1.0 + sqrt(5.0))
         for (i in 0 until particleCount) {
@@ -61,15 +61,18 @@ class ParticleSphereView @JvmOverloads constructor(
 
     fun setListening(listening: Boolean) {
         isListening = listening
-        if (!listening) targetScale = 1f
-    }
+        if (!listening) targetScale = 1f                                                                           fun setCompact(value: Boolean) {
+‎    
+    fun setCompact(value: Boolean) {
+    compact = value
+}
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
-        val breathe = if (isListening) 1f else 1f + 0.03f * sin(breathPhase.toDouble()).toFloat()
-        val baseRadius = minOf(width, height) * 0.38f * currentScale * breathe
+        val compactFactor = if (compact) 0.48f else 1f
+val baseRadius = minOf(width, height) * 0.38f * currentScale * breathe * compactFactor
 
         for (p in particles) {
             val x0 = sin(p.phi) * cos(p.theta + rotationAngle)
