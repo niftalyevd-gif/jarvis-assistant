@@ -31,7 +31,8 @@ class ParticleSphereView @JvmOverloads constructor(
     private var targetScale = 1f
     private var isListening = false
     private var breathPhase = 0f
-private var compact = false
+    private var compact = false
+
     init {
         val goldenAngle = Math.PI * (1.0 + sqrt(5.0))
         for (i in 0 until particleCount) {
@@ -61,31 +62,30 @@ private var compact = false
 
     fun setListening(listening: Boolean) {
         isListening = listening
-        if (!listening) targetScale = 1f                                                                           fun setCompact(value: Boolean) {
-‎    
+        if (!listening) targetScale = 1f
+    }
+
     fun setCompact(value: Boolean) {
-    compact = value
-}
+        compact = value
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
+        val breathe = if (isListening) 1f else 1f + 0.03f * sin(breathPhase.toDouble()).toFloat()
         val compactFactor = if (compact) 0.48f else 1f
-val baseRadius = minOf(width, height) * 0.38f * currentScale * breathe * compactFactor
+        val baseRadius = minOf(width, height) * 0.38f * currentScale * breathe * compactFactor
 
         for (p in particles) {
             val x0 = sin(p.phi) * cos(p.theta + rotationAngle)
             val y0 = cos(p.phi)
             val z0 = sin(p.phi) * sin(p.theta + rotationAngle)
-
             val depth = ((z0 + 1.2) / 2.2).coerceIn(0.0, 1.0).toFloat()
-
             val screenX = cx + (x0 * baseRadius).toFloat()
             val screenY = cy + (y0 * baseRadius).toFloat()
             val dotRadius = (1.3f + depth * 3.2f) * resources.displayMetrics.density
             val alpha = (70 + depth * 180).toInt().coerceIn(0, 255)
-
             paint.alpha = alpha
             canvas.drawCircle(screenX, screenY, dotRadius, paint)
         }
