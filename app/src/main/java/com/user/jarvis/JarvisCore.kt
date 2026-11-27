@@ -33,6 +33,7 @@ object JarvisCore {
 
     private var permissionAsked = false
     private var copying = false
+    private var isLoadingModel = false
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -137,12 +138,18 @@ object JarvisCore {
     }
 
     private fun startLlmAsync(appContext: Context, path: String) {
+        if (isLoadingModel) return
+        isLoadingModel = true
         val manager = LlmInferenceManager(appContext, path)
         llm = manager
         scope.launch {
-            updateStatus("Загружаю таск...")
-            manager.initAsync()
-            updateStatus("Джарвис готов")
+            try {
+                updateStatus("Загружаю таск...")
+                manager.initAsync()
+                updateStatus("Джарвис готов")
+            } finally {
+                isLoadingModel = false
+            }
         }
     }
 
@@ -150,9 +157,11 @@ object JarvisCore {
         updateStatus(text)
         tts?.speak(text)
     }
-fun stopSpeaking() {
-    tts?.stop()
-}
+
+    fun stopSpeaking() {
+        tts?.stop()
+    }
+
     fun handleCommand(rawText: String) {
         val interrupted = rawText.startsWith("__INTERRUPTED__")
         val trimmed = rawText.removePrefix("__INTERRUPTED__").trim()
@@ -206,40 +215,24 @@ fun stopSpeaking() {
 
             else -> {
                 if (GameRouter.isGameTurn(trimmed)) {
-                    // Игры (морской бой, загадки, спор) ведёт старый движок
                     val baseReply = OfflineDialogEngine.generateReply(trimmed)
-                    val finalReply = if (interrupted) {
-                        "${OfflineDialogEngine.getInterruptPhrase()} $baseReply"
-                    } else {
-                        baseReply
-                    }
-                    replyAndSpeak(finalReply)
+                    replyAndSpeak(combineInterrupt(interrupted, baseReply))
                 } else {
-                    // Обычный разговор ведёт Gemma; если она не готова, запасной движок
                     updateStatus("Думаю...")
                     scope.launch {
-                        val manager = llm
-                        val llmReply = manager?.reply(trimmed)
-                        if (llmReply == null) {
-                            // ВРЕМЕННАЯ диагностика: показываем, почему Gemma не ответила
-                            val why = if (manager == null) {
-                                "модель не подключена (jarvis.task ещё не скопирован, смотри статус вверху)"
-                            } else {
-                                manager.lastError
-                            }
-                            mainHandler.post { onChatReply?.invoke("[диагностика] Gemma не ответила: $why") }
-                        }
+                        val llmReply = llm?.reply(trimmed)
                         val baseReply = llmReply ?: OfflineDialogEngine.generateReply(trimmed)
-                        val finalReply = if (interrupted) {
-                            "${OfflineDialogEngine.getInterruptPhrase()} $baseReply"
-                        } else {
-                            baseReply
-                        }
-                        replyAndSpeak(finalReply)
+                        replyAndSpeak(combineInterrupt(interrupted, baseReply))
                     }
                 }
             }
         }
+    }
+
+    private fun combineInterrupt(interrupted: Boolean, replyText: String): String {
+        if (!interrupted) return replyText
+        val prefix = OfflineDialogEngine.getInterruptPhrase().trim()
+        return if (prefix.isBlank()) replyText else "$prefix $replyText"
     }
 
     private fun replyAndSpeak(text: String) {
