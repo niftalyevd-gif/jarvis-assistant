@@ -1,3 +1,4 @@
+
 package com.user.jarvis
 
 import android.Manifest
@@ -38,16 +39,18 @@ class MainActivity : AppCompatActivity() {
     private var backgroundModeOn = false
     private var attachedPhotoUri: Uri? = null
 
-    private val pickPhotoForChat = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        attachedPhotoUri = uri
-        attachedPhotoBar?.visibility = View.VISIBLE
-        addImageMessageToChat(uri, isUser = true)
-        val displayText = text.removePrefix("__INTERRUPTED__").trim()
-addTextMessageToChat(displayText, isUser = true)
-JarvisCore.handleCommand(text)
+    private val pickPhotoForChat =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            if (uri == null) return@registerForActivityResult
+
+            attachedPhotoUri = uri
+            attachedPhotoBar?.visibility = View.VISIBLE
+            addImageMessageToChat(uri, isUser = true)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         try {
             setContentView(R.layout.activity_main)
 
@@ -59,194 +62,384 @@ JarvisCore.handleCommand(text)
             attachedPhotoBar = findViewById(R.id.attachedPhotoBar)
 
             val permissionsNeeded = mutableListOf<String>()
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+
+            if (
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
                 permissionsNeeded.add(Manifest.permission.RECORD_AUDIO)
             }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                if (
+                    ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
                     permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
+
             if (permissionsNeeded.isNotEmpty()) {
-                ActivityCompat.requestPermissions(this, permissionsNeeded.toTypedArray(), 1)
+                ActivityCompat.requestPermissions(
+                    this,
+                    permissionsNeeded.toTypedArray(),
+                    1
+                )
             }
 
             JarvisCore.init(this)
-            JarvisCore.onStatusUpdate = { text -> runOnUiThread { statusText?.text = text } }
-            JarvisCore.onChatReply = { reply -> runOnUiThread { addTextMessageToChat(reply, isUser = false) } }
+
+            JarvisCore.onStatusUpdate = { text ->
+                runOnUiThread {
+                    statusText?.text = text
+                }
+            }
+
+            JarvisCore.onChatReply = { reply ->
+                runOnUiThread {
+                    addTextMessageToChat(reply, isUser = false)
+                }
+            }
 
             voice = VoiceRecognitionManager(
                 context = this,
                 onResult = { heard ->
-                    isListening = false
-                    sphere?.setListening(false)
-                    processUserMessage(heard)
+                    runOnUiThread {
+                        isListening = false
+                        sphere?.setListening(false)
+                        processUserMessage(heard)
+                    }
                 },
                 onError = {
-                    isListening = false
-                    sphere?.setListening(false)
-                    statusText?.text = "Не расслышал, нажмите на сферу"
+                    runOnUiThread {
+                        isListening = false
+                        sphere?.setListening(false)
+                        statusText?.text = "Не расслышал, нажмите на сферу"
+                    }
                 },
-                onRmsLevel = { level -> sphere?.pulse(level) }
+                onRmsLevel = { level ->
+                    runOnUiThread {
+                        sphere?.pulse(level)
+                    }
+                }
             )
 
             sphere?.setOnClickListener {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                if (
+                    ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.RECORD_AUDIO
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        1
+                    )
                     return@setOnClickListener
                 }
+
                 if (backgroundModeOn) {
                     toggleBackgroundMode()
                 }
+
                 if (isListening) {
                     voice?.cancel()
                     isListening = false
                     sphere?.setListening(false)
                     statusText?.text = "Джарвис готов"
                 } else {
-    // Останавливаем озвучку, чтобы Джарвис освободил микрофон
-    JarvisCore.stopSpeaking()
+                    // Останавливаем речь Джарвиса перед включением микрофона.
+                    JarvisCore.stopSpeaking()
 
-    statusText?.text = "Слушаю..."
-    sphere?.setListening(true)
-    isListening = true
-    voice?.startListening()
-}
-            }
-            findViewById<Button>(R.id.backgroundModeButton)?.setOnClickListener {
-                toggleBackgroundMode()
-            }
-
-            findViewById<Button>(R.id.attachPhotoButton)?.setOnClickListener {
-                pickPhotoForChat.launch("image/*")
-            }
-
-            findViewById<TextView>(R.id.removePhotoBtn)?.setOnClickListener {
-                attachedPhotoUri = null
-                attachedPhotoBar?.visibility = View.GONE
-            }
-
-            findViewById<Button>(R.id.sendButton)?.setOnClickListener {
-                val text = chatInput?.text?.toString()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    chatInput?.setText("")
-                    processUserMessage(text)
+                    statusText?.text = "Слушаю..."
+                    sphere?.setListening(true)
+                    isListening = true
+                    voice?.startListening()
                 }
             }
 
-            addTextMessageToChat("Системы онлайн, сэр. Можете говорить или писать сюда.", isUser = false)
+            findViewById<Button>(R.id.backgroundModeButton)
+                ?.setOnClickListener {
+                    toggleBackgroundMode()
+                }
+
+            findViewById<Button>(R.id.attachPhotoButton)
+                ?.setOnClickListener {
+                    pickPhotoForChat.launch("image/*")
+                }
+
+            findViewById<TextView>(R.id.removePhotoBtn)
+                ?.setOnClickListener {
+                    attachedPhotoUri = null
+                    attachedPhotoBar?.visibility = View.GONE
+                }
+
+            findViewById<Button>(R.id.sendButton)
+                ?.setOnClickListener {
+                    val text = chatInput
+                        ?.text
+                        ?.toString()
+                        ?.trim()
+                        .orEmpty()
+
+                    if (text.isNotEmpty()) {
+                        chatInput?.setText("")
+                        processUserMessage(text)
+                    }
+                }
+
+            addTextMessageToChat(
+                "Системы онлайн, сэр. Можете говорить или писать сюда.",
+                isUser = false
+            )
+
         } catch (e: Exception) {
             val errorView = TextView(this).apply {
                 text = "Ошибка запуска:\n${e.stackTraceToString()}"
                 setTextColor(Color.RED)
                 setPadding(32, 64, 32, 32)
             }
+
             setContentView(errorView)
         }
     }
 
     private fun processUserMessage(text: String) {
-        addTextMessageToChat(text, isUser = true)
-        val lower = text.lowercase()
+        val displayText = text
+            .removePrefix("__INTERRUPTED__")
+            .trim()
+
+        addTextMessageToChat(displayText, isUser = true)
+
+        val lower = displayText.lowercase()
         val photoToEdit = attachedPhotoUri
 
         if (photoToEdit != null) {
             attachedPhotoUri = null
             attachedPhotoBar?.visibility = View.GONE
+
             statusText?.text = "Редактирую фото в облаке..."
-            addTextMessageToChat("Принял, сэр. Обрабатываю изображение...", isUser = false)
+
+            addTextMessageToChat(
+                "Принял, сэр. Обрабатываю изображение...",
+                isUser = false
+            )
 
             lifecycleScope.launch {
-                val res = ImageEditorManager.editUserPhoto(this@MainActivity, photoToEdit, text)
+                val res = ImageEditorManager.editUserPhoto(
+                    this@MainActivity,
+                    photoToEdit,
+                    displayText
+                )
+
                 res.onSuccess { savedUri ->
                     statusText?.text = "Фото готово!"
-                    addImageMessageToChat(savedUri, isUser = false)
-                    addTextMessageToChat("Готово, сэр! Сохранил результат в Галерею.", isUser = false)
+
+                    addImageMessageToChat(
+                        savedUri,
+                        isUser = false
+                    )
+
+                    addTextMessageToChat(
+                        "Готово, сэр! Сохранил результат в Галерею.",
+                        isUser = false
+                    )
                 }.onFailure { err ->
                     statusText?.text = "Ошибка редактирования"
-                    addTextMessageToChat("Ошибка: ${err.message}", isUser = false)
+
+                    addTextMessageToChat(
+                        "Ошибка: ${err.message}",
+                        isUser = false
+                    )
                 }
             }
+
             return
         }
 
         if (ImageEditorManager.isGenerateCommand(lower)) {
             statusText?.text = "Генерирую картинку..."
-            addTextMessageToChat("Создаю изображение по вашему описанию...", isUser = false)
+
+            addTextMessageToChat(
+                "Создаю изображение по вашему описанию...",
+                isUser = false
+            )
+
             lifecycleScope.launch {
-                val res = ImageEditorManager.generateImageFromPrompt(this@MainActivity, text)
+                val res = ImageEditorManager.generateImageFromPrompt(
+                    this@MainActivity,
+                    displayText
+                )
+
                 res.onSuccess { savedUri ->
                     statusText?.text = "Картинка готова!"
-                    addImageMessageToChat(savedUri, isUser = false)
-                    addTextMessageToChat("Изображение готово и сохранено в Галерею, сэр.", isUser = false)
+
+                    addImageMessageToChat(
+                        savedUri,
+                        isUser = false
+                    )
+
+                    addTextMessageToChat(
+                        "Изображение готово и сохранено в Галерею, сэр.",
+                        isUser = false
+                    )
                 }.onFailure { err ->
                     statusText?.text = "Ошибка генерации"
-                    addTextMessageToChat("Ошибка генерации: ${err.message}", isUser = false)
+
+                    addTextMessageToChat(
+                        "Ошибка генерации: ${err.message}",
+                        isUser = false
+                    )
                 }
             }
+
             return
         }
 
+        // Передаём оригинальный текст вместе с маркером,
+        // чтобы JarvisCore мог определить перебивание.
         JarvisCore.handleCommand(text)
     }
 
-    private fun addTextMessageToChat(message: String, isUser: Boolean) {
+    private fun addTextMessageToChat(
+        message: String,
+        isUser: Boolean
+    ) {
         val container = chatContainer ?: return
+
         val tv = TextView(this).apply {
-            text = if (isUser) "Вы: $message" else "Джарвис: $message"
-            setTextColor(if (isUser) Color.WHITE else Color.parseColor("#00E5FF"))
+            text = if (isUser) {
+                "Вы: $message"
+            } else {
+                "Джарвис: $message"
+            }
+
+            setTextColor(
+                if (isUser) {
+                    Color.WHITE
+                } else {
+                    Color.parseColor("#00E5FF")
+                }
+            )
+
             textSize = 14f
             setPadding(24, 16, 24, 16)
-            setBackgroundColor(if (isUser) Color.parseColor("#142238") else Color.parseColor("#0B1320"))
+
+            setBackgroundColor(
+                if (isUser) {
+                    Color.parseColor("#142238")
+                } else {
+                    Color.parseColor("#0B1320")
+                }
+            )
+
             val params = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = if (isUser) Gravity.END else Gravity.START
+                gravity = if (isUser) {
+                    Gravity.END
+                } else {
+                    Gravity.START
+                }
+
                 setMargins(0, 6, 0, 6)
             }
+
             layoutParams = params
         }
+
         container.addView(tv)
-        chatScrollView?.post { chatScrollView?.fullScroll(View.FOCUS_DOWN) }
+
+        chatScrollView?.post {
+            chatScrollView?.fullScroll(View.FOCUS_DOWN)
+        }
     }
 
-    private fun addImageMessageToChat(uri: Uri, isUser: Boolean) {
+    private fun addImageMessageToChat(
+        uri: Uri,
+        isUser: Boolean
+    ) {
         val container = chatContainer ?: return
+
         val iv = ImageView(this).apply {
             setImageURI(uri)
             adjustViewBounds = true
             maxHeight = 520
+
             val params = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = if (isUser) Gravity.END else Gravity.START
+                gravity = if (isUser) {
+                    Gravity.END
+                } else {
+                    Gravity.START
+                }
+
                 setMargins(0, 8, 0, 8)
             }
+
             layoutParams = params
+
             setOnClickListener {
-                ImageEditorManager.openImageInGallery(this@MainActivity, uri)
+                ImageEditorManager.openImageInGallery(
+                    this@MainActivity,
+                    uri
+                )
             }
         }
+
         container.addView(iv)
-        chatScrollView?.post { chatScrollView?.fullScroll(View.FOCUS_DOWN) }
+
+        chatScrollView?.post {
+            chatScrollView?.fullScroll(View.FOCUS_DOWN)
+        }
     }
 
     private fun toggleBackgroundMode() {
-        val button = findViewById<Button>(R.id.backgroundModeButton) ?: return
-        val serviceIntent = Intent(this, JarvisListeningService::class.java)
+        val button =
+            findViewById<Button>(R.id.backgroundModeButton) ?: return
+
+        val serviceIntent = Intent(
+            this,
+            JarvisListeningService::class.java
+        )
+
         if (!backgroundModeOn) {
             if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Разрешите показ поверх других окон", Toast.LENGTH_LONG).show()
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                Toast.makeText(
+                    this,
+                    "Разрешите показ поверх других окон",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+
                 return
             }
-            ContextCompat.startForegroundService(this, serviceIntent)
+
+            ContextCompat.startForegroundService(
+                this,
+                serviceIntent
+            )
+
             backgroundModeOn = true
             button.text = "ФОН: ВКЛ"
+
         } else {
             stopService(serviceIntent)
+
             backgroundModeOn = false
             button.text = "ФОН: ВЫКЛ"
         }
