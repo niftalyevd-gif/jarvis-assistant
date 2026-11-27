@@ -7,6 +7,12 @@ import java.util.Locale
 
 class TextToSpeechManager(context: Context) {
 
+    // true = плавная речь без пауз на запятых и «!» (чуть менее выразительно)
+    private val smoothPauses = true
+
+    // Длинный текст режем кусками не больше этой длины, чтобы не ждать озвучку целиком
+    private val maxChunkLength = 220
+
     private var ready = false
     private var tts: TextToSpeech? = null
 
@@ -14,72 +20,79 @@ class TextToSpeechManager(context: Context) {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ready = true
-                configureNaturalMaleVoice()
+                configureVoice()
             }
         }
     }
 
-    private fun configureNaturalMaleVoice() {
+    private fun configureVoice() {
         val engine = tts ?: return
         engine.language = Locale("ru", "RU")
 
         val ruVoices = engine.voices?.filter { it.locale.language == "ru" }.orEmpty()
-        val bestMaleVoice = ruVoices
+        val maleVoice = ruVoices
             .filter { v ->
-                v.name.contains("ruf", ignoreCase = true) ||
                 v.name.contains("rud", ignoreCase = true) ||
-                v.name.contains("male", ignoreCase = true) ||
-                v.features?.any { it.contains("male", ignoreCase = true) } == true
+                    v.name.contains("male", ignoreCase = true) ||
+                    v.features?.any { it.contains("male", ignoreCase = true) } == true
             }
             .maxByOrNull { it.quality }
-            ?: ruVoices.maxByOrNull { it.quality }
-
-        if (bestMaleVoice != null) {
-            engine.voice = bestMaleVoice
+        val chosen = maleVoice ?: ruVoices.maxByOrNull { it.quality }
+        if (chosen != null) {
+            engine.voice = chosen
         }
 
-        engine.setPitch(0.95f)
-        engine.setSpeechRate(1.04f)
+        engine.setPitch(1.0f)
+        engine.setSpeechRate(1.0f)
+    }
+
+    private fun prepare(text: String): String {
+        var t = text.replace("\n", " ")
+        if (smoothPauses) {
+            t = t.replace("...", " ")
+                .replace("…", " ")
+                .replace(Regex("[,;:!—–]"), " ")
+        }
+        t = t.replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty()) return t
+        if (!t.endsWith(".") && !t.endsWith("?") && !t.endsWith("!")) {
+            t += "."
+        }
+        return t
+    }
+
+    private fun chunks(text: String): List<String> {
+        if (text.length <= maxChunkLength) return listOf(text)
+        val parts = text.split(Regex("(?<=[.?!])\\s+"))
+        val result = mutableListOf<String>()
+        var current = StringBuilder()
+        for (part in parts) {
+            if (current.isNotEmpty() && current.length + part.length + 1 > maxChunkLength) {
+                result.add(current.toString())
+                current = StringBuilder()
+            }
+            if (current.isNotEmpty()) current.append(' ')
+            current.append(part)
+        }
+        if (current.isNotEmpty()) result.add(current.toString())
+        return result
     }
 
     fun speak(text: String, languageTag: String = "ru-RU") {
         val engine = tts ?: return
         if (!ready) return
 
-        // Разбиваем текст на фразы, чтобы менять интонацию на вопросах, восклицаниях и паузах
-        val sentences = text.split(Regex("(?<=[.!?])\\s+"))
-        engine.stop()
+        val prepared = prepare(text)
+        if (prepared.isEmpty()) return
 
-        sentences.forEachIndexed { index, sentence ->
-            val clean = sentence.trim()
-            if (clean.isEmpty()) return@forEachIndexed
-
-            when {
-                clean.endsWith("!") -> {
-                    engine.setPitch(1.02f)
-                    engine.setSpeechRate(1.10f)
-                }
-                clean.endsWith("?") -> {
-                    engine.setPitch(1.05f)
-                    engine.setSpeechRate(1.00f)
-                }
-                clean.contains("...") -> {
-                    engine.setPitch(0.89f)
-                    engine.setSpeechRate(0.94f)
-                }
-                else -> {
-                    engine.setPitch(0.95f)
-                    engine.setSpeechRate(1.04f)
-                }
-            }
-
+        chunks(prepared).forEachIndexed { index, chunk ->
             val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            engine.speak(clean, queueMode, Bundle(), "jarvis_$index")
-
-            if (clean.contains("...") || index < sentences.lastIndex) {
-                engine.playSilentUtterance(180L, TextToSpeech.QUEUE_ADD, "pause_$index")
-            }
+            engine.speak(chunk, queueMode, Bundle(), "jarvis_$index")
         }
+    }
+
+    fun stop() {
+        tts?.stop()
     }
 
     fun shutdown() {
