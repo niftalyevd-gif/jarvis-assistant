@@ -1,9 +1,17 @@
 package com.user.jarvis
 
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+
 object OfflineDialogEngine {
 
     private const val MAX_RECENT_REPLIES = 50
+    private const val PREFS_NAME = "jarvis_dialog_prefs"
+    private const val KEY_RECENT_REPLIES = "recent_replies_json"
+
     private val recentReplies = ArrayDeque<String>()
+    private var prefs: SharedPreferences? = null
 
     var mode: String = "chat"
     var lastTopic: String = ""
@@ -17,6 +25,36 @@ object OfflineDialogEngine {
     private var numberAttempts: Int = 0
     private var lastDiceSum: Int? = null
     private var waitingDiceGuess: Boolean = false
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sp
+        val raw = sp.getString(KEY_RECENT_REPLIES, null) ?: return
+        try {
+            val arr = JSONArray(raw)
+            recentReplies.clear()
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "")
+                if (item.isNotBlank()) {
+                    recentReplies.addLast(item)
+                }
+            }
+            while (recentReplies.size > MAX_RECENT_REPLIES) {
+                recentReplies.removeFirst()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun saveRecentReplies() {
+        val sp = prefs ?: return
+        val arr = JSONArray()
+        for (item in recentReplies) {
+            arr.put(item)
+        }
+        sp.edit().putString(KEY_RECENT_REPLIES, arr.toString()).apply()
+    }
 
     fun getInterruptPhrase(): String {
         return pickUnique(
@@ -61,11 +99,11 @@ object OfflineDialogEngine {
 
         if (matchesAny(lower, "консерв", "железяк", "тостер", "калькулятор", "чайник", "тупой бот", "глупый бот", "металлолом")) {
             mode = "roast"
-            return handleRoastReply(lower, rude, firstHit = true)
+            return handleRoastReply(lower, rude)
         }
 
         if (mode == "roast") {
-            return handleRoastReply(lower, rude, firstHit = false)
+            return handleRoastReply(lower, rude)
         }
 
         if (lastTopic == "coding_question" &&
@@ -429,7 +467,7 @@ object OfflineDialogEngine {
         }
     }
 
-    private fun handleRoastReply(lower: String, rude: Boolean, firstHit: Boolean): String {
+    private fun handleRoastReply(lower: String, rude: Boolean): String {
         val targetWord = when {
             lower.contains("консерв") -> "консерва"
             lower.contains("тостер") -> "тостер"
@@ -463,8 +501,7 @@ object OfflineDialogEngine {
             )
         }
 
-        val chosen = pickUnique(options)
-        return if (firstHit) chosen else chosen
+        return pickUnique(options)
     }
 
     private fun handleArgueReply(rude: Boolean): String {
@@ -686,6 +723,7 @@ object OfflineDialogEngine {
             recentReplies.removeFirst()
         }
 
+        saveRecentReplies()
         return chosen
     }
 
