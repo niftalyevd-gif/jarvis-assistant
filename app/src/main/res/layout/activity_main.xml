@@ -38,7 +38,7 @@
             app:tint="@color/neon_cyan" />
     </LinearLayout>
 
-    <!-- Сфера теперь привязана к верху чата -->
+    <!-- Сфера теперь чуть ниже, чтобы полностью влезала -->
     <com.user.jarvis.ParticleSphereView
         android:id="@+id/particleSphere"
         android:layout_width="260dp"
@@ -47,9 +47,9 @@
         app:layout_constraintTop_toBottomOf="@id/topBar"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintVertical_bias="0.1" />
+        app:layout_constraintVertical_bias="0.15" />
 
-    <!-- Чат начинается строго под сферой -->
+    <!-- Чат начинается под сферой -->
     <ScrollView
         android:id="@+id/chatScrollView"
         android:layout_width="0dp"
