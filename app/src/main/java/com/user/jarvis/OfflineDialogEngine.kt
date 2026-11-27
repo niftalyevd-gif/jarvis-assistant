@@ -11,6 +11,11 @@ object OfflineDialogEngine {
     private val aiShots = mutableSetOf<String>()
     private val letters = listOf("а", "б", "в", "г", "д")
 
+    private var secretNumber: Int? = null
+    private var numberAttempts: Int = 0
+    private var lastDiceSum: Int? = null
+    private var waitingDiceGuess: Boolean = false
+
     fun getInterruptPhrase(): String {
         return pickUnique(
             listOf(
@@ -64,10 +69,14 @@ object OfflineDialogEngine {
         ) {
             mode = "chat"
             lastTopic = ""
+            secretNumber = null
+            numberAttempts = 0
+            waitingDiceGuess = false
+            lastDiceSum = null
             return if (rude) {
-                "Слился? Ладно, закрываю морской бой. О чём теперь потрещим?"
+                "Слился? Ладно, сворачиваю игру. О чём теперь потрещим?"
             } else {
-                "Хорошо, сэр, партия завершена. Чем займёмся теперь?"
+                "Хорошо, сэр, игра завершена. Чем займёмся теперь?"
             }
         }
 
@@ -92,6 +101,42 @@ object OfflineDialogEngine {
             if (coord != null) {
                 return handleBattleshipTurn(coord, rude)
             }
+        }
+
+        if (matchesAny(
+                lower,
+                "угадай число",
+                "игра в числа",
+                "поиграем в числа",
+                "числа"
+            )
+        ) {
+            startNumberGame()
+            return if (rude) {
+                "Погнали! Я загадал число от 1 до 20. Кидай цифру, посмотрим, угадаешь ли с первого раза."
+            } else {
+                "Отлично, сэр! Я загадал целое число от 1 до 20. Назовите ваше первое число."
+            }
+        }
+
+        if (mode == "number_guess") {
+            return handleNumberGuessTurn(lower, rude)
+        }
+
+        if (matchesAny(
+                lower,
+                "кости",
+                "в кости",
+                "кубики",
+                "брось кости",
+                "сыграем в кости"
+            )
+        ) {
+            return startDiceGame(rude)
+        }
+
+        if (mode == "dice") {
+            return handleDiceTurn(lower, rude)
         }
 
         if (matchesAny(
@@ -268,9 +313,9 @@ object OfflineDialogEngine {
                 "твои возможности"
             ) -> {
                 if (rude) {
-                    "Я Джарвис. Могу открывать твои приложения, сворачивать окна, генерить и фотошопить картинки через сеть, рубиться в корабли, спорить и терпеть твои эксперименты с кодом. Мало, что ли?"
+                    "Я Джарвис. Могу открывать твои приложения, сворачивать окна, генерить и фотошопить картинки через сеть, рубиться в корабли, числа и кости, спорить и терпеть твои эксперименты с кодом. Мало, что ли?"
                 } else {
-                    "Я Джарвис — ваш персональный голосовой ассистент, сэр. Умею управлять приложениями, вести диалог, играть в морской бой, искать информацию в сети, а также создавать и редактировать изображения."
+                    "Я Джарвис — ваш персональный голосовой ассистент, сэр. Умею управлять приложениями, вести диалог, играть в морской бой, угадывать числа и бросать кости, искать информацию в сети, а также создавать и редактировать изображения."
                 }
             }
 
@@ -304,7 +349,7 @@ object OfflineDialogEngine {
                         "Ну ты загнул, конечно. Если тебе нужен точный факт из сети — так и скажи «найди в интернете», а если чисто поболтать — поясни, к чему ты это?",
                         "Бля, вот умеешь ты подкинуть тему на подумать. А сам-то ты как к этому относишься?",
                         "Хм, дай-ка подумать... С одной стороны логично, а с другой — звучит спорно! Хочешь, поспорим на эту тему?",
-                        "Забавно ты завернул! Кстати, если захочешь отвлечься — можем прямо сейчас сыграть в корабли или загадку разгадать."
+                        "Забавно ты завернул! Кстати, если захочешь отвлечься — можем прямо сейчас сыграть в корабли, числа или кости."
                     ) else listOf(
                         "Любопытная мысль насчёт «$clean», сэр. Хотите, чтобы я поискал подробности в интернете, или просто обсудим это?",
                         "Понял вас, сэр! А как вы сами оцениваете эту ситуацию? Можем обсудить или сыграть в морской бой.",
@@ -403,6 +448,125 @@ object OfflineDialogEngine {
         }
 
         return "$hitText Мой ответный выстрел — ${aiTarget.uppercase()}! Называй свой следующий ход."
+    }
+
+    private fun startNumberGame() {
+        mode = "number_guess"
+        secretNumber = (1..20).random()
+        numberAttempts = 0
+    }
+
+    private fun handleNumberGuessTurn(lower: String, rude: Boolean): String {
+        val target = secretNumber ?: run {
+            startNumberGame()
+            return if (rude) "Сбросил раунд — загадал заново от 1 до 20. Кидай число!"
+            else "Загадал новое число от 1 до 20, сэр. Ваш вариант?"
+        }
+
+        val guess = extractNumber1to20(lower)
+        if (guess == null) {
+            return if (rude) "Назови нормальное число от 1 до 20, а не вот это всё."
+            else "Пожалуйста, назовите число от 1 до 20, сэр."
+        }
+
+        numberAttempts++
+        return when {
+            guess == target -> {
+                val tries = numberAttempts
+                mode = "chat"
+                secretNumber = null
+                numberAttempts = 0
+                if (rude) {
+                    "Офигеть, угадал число $target с $tries-й попытки! Ладно, засчитано."
+                } else {
+                    "Точно в цель, сэр! Число $target угадано с $tries-й попытки."
+                }
+            }
+            guess < target -> {
+                if (rude) "Мало, бери больше!"
+                else "Загаданное число больше, сэр."
+            }
+            else -> {
+                if (rude) "Много, бери меньше!"
+                else "Загаданное число меньше, сэр."
+            }
+        }
+    }
+
+    private fun startDiceGame(rude: Boolean): String {
+        mode = "dice"
+        waitingDiceGuess = true
+        val d1 = (1..6).random()
+        val d2 = (1..6).random()
+        lastDiceSum = d1 + d2
+        return if (rude) {
+            "Бросил два кубика — они уже крутятся! Попробуй угадать сумму (от 2 до 12) или скажи «чёт» / «нечет»."
+        } else {
+            "Бросаю два кубика, сэр. Попробуйте угадать сумму очков от 2 до 12 или скажите «чётное» либо «нечётное»."
+        }
+    }
+
+    private fun handleDiceTurn(lower: String, rude: Boolean): String {
+        val sum = lastDiceSum ?: return startDiceGame(rude)
+
+        if (!waitingDiceGuess) {
+            return startDiceGame(rude)
+        }
+
+        val numberGuess = Regex("\\b(1[0-2]|[2-9])\\b").find(lower)?.value?.toIntOrNull()
+        val parityGuess = when {
+            matchesAny(lower, "нечет", "нечёт") -> "odd"
+            matchesAny(lower, "чет", "чёт") -> "even"
+            else -> null
+        }
+
+        if (numberGuess == null && parityGuess == null) {
+            return if (rude) "Скажи сумму от 2 до 12 или «чёт / нечет», не тяни."
+            else "Назовите сумму от 2 до 12 или выберите «чётное» / «нечётное», сэр."
+        }
+
+        waitingDiceGuess = false
+        lastDiceSum = null
+        mode = "chat"
+
+        val won = when {
+            numberGuess != null -> numberGuess == sum
+            parityGuess == "even" -> sum % 2 == 0
+            else -> sum % 2 != 0
+        }
+
+        val parityLabel = if (sum % 2 == 0) "чётное" else "нечётное"
+
+        return if (won) {
+            if (rude) {
+                "Выпало $sum ($parityLabel) — угадал, красава! Хочешь ещё раз — просто скажи «кости»."
+            } else {
+                "Верно, сэр! На кубиках выпало $sum ($parityLabel). Отличное чутьё!"
+            }
+        } else {
+            if (rude) {
+                "Мимо, выпало $sum ($parityLabel). В следующий раз повезёт больше!"
+            } else {
+                "Не угадали, сэр — выпало $sum ($parityLabel). Сыграем ещё как-нибудь."
+            }
+        }
+    }
+
+    private fun extractNumber1to20(text: String): Int? {
+        val wordsToNum = mapOf(
+            "один" to 1, "одна" to 1, "два" to 2, "две" to 2, "три" to 3,
+            "четыре" to 4, "пять" to 5, "шесть" to 6, "семь" to 7,
+            "восемь" to 8, "девять" to 9, "десять" to 10,
+            "одиннадцать" to 11, "двенадцать" to 12, "тринадцать" to 13,
+            "четырнадцать" to 14, "пятнадцать" to 15, "шестнадцать" to 16,
+            "семнадцать" to 17, "восемнадцать" to 18, "девятнадцать" to 19,
+            "двадцать" to 20
+        )
+        Regex("\\b(20|1\\d|[1-9])\\b").find(text)?.value?.toIntOrNull()?.let { return it }
+        for ((word, num) in wordsToNum) {
+            if (Regex("\\b$word\\b").containsMatchIn(text)) return num
+        }
+        return null
     }
 
     private fun pickUnique(options: List<String>): String {
