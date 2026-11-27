@@ -71,6 +71,7 @@ object JarvisCore {
     fun init(context: Context) {
         val appContext = context.applicationContext
         appContextRef = appContext
+        OfflineDialogEngine.init(appContext)
         if (tts == null) tts = TextToSpeechManager(appContext)
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
 
