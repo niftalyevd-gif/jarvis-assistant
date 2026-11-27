@@ -1,4 +1,3 @@
-
 package com.user.jarvis
 
 import android.content.Context
@@ -22,17 +21,23 @@ class LlmInferenceManager(
     var lastError: String = "Модель ещё инициализируется..."
         private set
 
+    val isReady: Boolean
+        get() = llmInference != null
+
     companion object {
-        private const val MAX_HISTORY = 3
-        private const val MAX_USER_TEXT = 500
-        private const val MAX_ANSWER_TEXT = 500
+        private const val MAX_HISTORY = 2
+        private const val MAX_USER_TEXT = 300
+        private const val MAX_ANSWER_TEXT = 250
+
+        // maxTokens в MediaPipe = вход + выход вместе
+        private const val MAX_TOKENS = 1024
     }
 
     suspend fun initAsync() = withContext(Dispatchers.IO) {
         try {
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
-                .setMaxTokens(256)
+                .setMaxTokens(MAX_TOKENS)
                 .setMaxTopK(64)
                 .build()
 
@@ -42,57 +47,29 @@ class LlmInferenceManager(
             )
 
             lastError = "Модель загружена"
-
         } catch (e: Throwable) {
             llmInference = null
 
             lastError =
-                "Ошибка модели: ${e.javaClass.simpleName} — ${e.message}"
+                "Ошибка модели: ${e.javaClass.simpleName}: ${e.message}"
         }
     }
 
     private fun buildPrompt(userText: String): String {
         val system = """
-            ${Personality.systemPrompt()}
+            ${Personality.systemPrompt().take(500)}
 
-            Дополнительные правила общения:
-
-            Ты — Jarvis, личный голосовой помощник пользователя.
-            Всегда отвечай на русском языке.
-
-            Внимательно понимай смысл последнего сообщения пользователя.
-            Выполняй именно его просьбу.
-
-            Если пользователь просит рассказать шутку —
-            расскажи шутку.
-            Если пользователь задаёт вопрос —
-            ответь на этот вопрос.
-            Если пользователь просит что-то объяснить —
-            объясни это простыми словами.
-
-            Не заменяй просьбу пользователя случайным вопросом.
-            Не меняй тему без причины.
-            Не повторяй вопрос пользователя вместо ответа.
-
-            Отвечай естественно, как живой собеседник.
-            Можно иногда немного пошутить, если это уместно.
-            Не шути, если пользователь просит серьёзный ответ.
-
-            Обычно отвечай 1–3 короткими предложениями.
-            Не используй списки, если их не попросили.
-            Не добавляй ненужные вступления.
-            Не задавай вопрос в конце каждого ответа.
-
-            Если не знаешь ответ, честно скажи об этом.
-            Не выдумывай факты.
-
-            В первую очередь выполняй последнюю просьбу пользователя.
+            Ты Джарвис, личный голосовой помощник пользователя.
+            Отвечай по-русски, 1-2 короткими предложениями.
+            Отвечай строго на последнее сообщение пользователя.
+            Не повторяй вопрос и не задавай вопрос в конце ответа.
+            Если не знаешь ответ, так и скажи. Не выдумывай факты.
         """.trimIndent()
 
         val sb = StringBuilder()
 
-        // Системная инструкция — отдельный системный ход
-        sb.append("<start_of_turn>system\n")
+        // У Gemma нет отдельной роли system: кладём инструкцию в первый ход user
+        sb.append("<start_of_turn>user\n")
         sb.append(system)
         sb.append("<end_of_turn>\n")
 
@@ -137,7 +114,6 @@ class LlmInferenceManager(
             session.addQueryChunk(prompt)
 
             return session.generateResponse()
-
         } finally {
             session.close()
         }
@@ -158,63 +134,3 @@ class LlmInferenceManager(
                 if (cleanUserText.isBlank()) {
                     return@withLock null
                 }
-
-                try {
-                    val prompt = buildPrompt(
-                        cleanUserText.take(MAX_USER_TEXT)
-                    )
-
-                    val raw = generate(
-                        engine,
-                        prompt
-                    )
-
-                    val answer = raw
-                        .replace("<end_of_turn>", "")
-                        .replace("<start_of_turn>", "")
-                        .replace("<end_of_text>", "")
-                        .replace("*", "")
-                        .trim()
-
-                    if (answer.isBlank()) {
-                        lastError = "Модель вернула пустой ответ"
-                        return@withLock null
-                    }
-
-                    // Сохраняем разговор
-                    history.addLast(
-                        cleanUserText.take(MAX_USER_TEXT) to
-                            answer.take(MAX_ANSWER_TEXT)
-                    )
-
-                    while (history.size > MAX_HISTORY) {
-                        history.removeFirst()
-                    }
-
-                    lastError = "Модель отвечает"
-
-                    answer
-
-                } catch (e: Throwable) {
-                    lastError =
-                        "Сбой вывода: ${e.javaClass.simpleName} — ${e.message}"
-
-                    null
-                }
-            }
-        }
-
-    fun clearHistory() {
-        history.clear()
-    }
-
-    fun close() {
-        try {
-            llmInference?.close()
-        } catch (_: Throwable) {
-        }
-
-        llmInference = null
-        history.clear()
-    }
-}
