@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,11 +35,8 @@ class VoiceRecognitionManager(
     @Volatile
     private var sniffing = false
 
-    private val audio =
-        appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-
-    private val powerManager =
-        appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
 
     private val interruptRunnable = Runnable {
         if (Personality.rudeModeEnabled && listening) {
@@ -50,41 +48,20 @@ class VoiceRecognitionManager(
         }
     }
 
-    private val recognizerIntent =
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE,
-                "ru-RU"
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                false
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_MAX_RESULTS,
-                1
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                900L
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                900L
-            )
-        }
+    private val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+    }
 
     private val listener = object : RecognitionListener {
-
         override fun onReadyForSpeech(params: Bundle?) {
             listening = true
             wasInterrupted = false
             handler.removeCallbacks(interruptRunnable)
-
             if (Personality.rudeModeEnabled) {
                 handler.postDelayed(interruptRunnable, 4500L)
             }
@@ -115,20 +92,16 @@ class VoiceRecognitionManager(
         override fun onResults(results: Bundle?) {
             handler.removeCallbacks(interruptRunnable)
             listening = false
-
             val text = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
                 .orEmpty()
                 .trim()
-
             releaseRecognizer()
-
             if (text.isBlank()) {
                 onError()
                 return
             }
-
             if (wasInterrupted) {
                 wasInterrupted = false
                 onResult("__INTERRUPTED__$text")
@@ -138,13 +111,10 @@ class VoiceRecognitionManager(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {}
-
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    fun isScreenInteractive(): Boolean {
-        return powerManager.isInteractive
-    }
+    fun isScreenInteractive(): Boolean = powerManager.isInteractive
 
     fun isInPhoneCall(): Boolean {
         return when (audio.mode) {
@@ -156,19 +126,23 @@ class VoiceRecognitionManager(
     }
 
     fun isMediaPlaying(): Boolean {
-        return audio.isMusicActive
+        if (audio.isMusicActive) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return audio.activePlaybackConfigurations.any { cfg ->
+                val usage = cfg.audioAttributes.usage
+                usage == android.media.AudioAttributes.USAGE_MEDIA ||
+                    usage == android.media.AudioAttributes.USAGE_GAME
+            }
+        }
+        return false
     }
 
     fun canSilentlySniff(): Boolean {
         return isScreenInteractive() && !isInPhoneCall() && !isMediaPlaying() && !listening
     }
 
-    /**
-     * Низкий порог чувствительности (rmsThreshold = 220.0), чтобы слышать спокойный голос
-     * без необходимости орать в микрофон.
-     */
     @SuppressLint("MissingPermission")
-    fun sniffVoiceActivity(durationMs: Long = 1000L, rmsThreshold: Double = 220.0): Boolean {
+    fun sniffVoiceActivity(durationMs: Long = 1000L, rmsThreshold: Double = 1400.0): Boolean {
         if (sniffing || !canSilentlySniff()) return false
         sniffing = true
 
@@ -199,7 +173,6 @@ class VoiceRecognitionManager(
                 val buffer = ShortArray(minBuf / 2)
                 val endTime = System.currentTimeMillis() + durationMs
                 var maxRms = 0.0
-
                 while (System.currentTimeMillis() < endTime) {
                     if (!canSilentlySniff()) break
                     val read = recorder.read(buffer, 0, buffer.size)
@@ -246,29 +219,37 @@ class VoiceRecognitionManager(
     @SuppressLint("MissingPermission")
     fun startListening() {
         handler.removeCallbacks(interruptRunnable)
-
         if (isInPhoneCall()) {
             releaseRecognizer()
             onError()
             return
         }
-
         releaseRecognizer()
-
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             onError()
             return
         }
-
         try {
+            muteRecognizerBeep(true)
             val r = SpeechRecognizer.createSpeechRecognizer(appContext)
             r.setRecognitionListener(listener)
             recognizer = r
             wasInterrupted = false
             r.startListening(recognizerIntent)
+            handler.postDelayed({ muteRecognizerBeep(false) }, 700L)
         } catch (_: Exception) {
+            muteRecognizerBeep(false)
             releaseRecognizer()
             onError()
+        }
+    }
+
+    private fun muteRecognizerBeep(mute: Boolean) {
+        try {
+            val direction = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+            audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, direction, 0)
+            audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, direction, 0)
+        } catch (_: Exception) {
         }
     }
 
