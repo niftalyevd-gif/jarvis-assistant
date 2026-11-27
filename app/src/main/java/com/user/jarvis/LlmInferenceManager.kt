@@ -134,3 +134,26 @@ class LlmInferenceManager(
                 if (cleanUserText.isBlank()) {
                     return@withLock null
                 }
+
+                val truncatedUserText = cleanUserText.take(MAX_USER_TEXT)
+                val prompt = buildPrompt(truncatedUserText)
+
+                return@withLock try {
+                    val rawResponse = generate(engine, prompt).trim()
+                    val answer = rawResponse.take(MAX_ANSWER_TEXT)
+
+                    if (history.size >= MAX_HISTORY) {
+                        history.removeFirst()
+                    }
+                    history.addLast(truncatedUserText to answer)
+
+                    lastError = ""
+                    answer
+                } catch (e: Throwable) {
+                    lastError =
+                        "Ошибка генерации: ${e.javaClass.simpleName}: ${e.message}"
+                    null
+                }
+            }
+        }
+}
