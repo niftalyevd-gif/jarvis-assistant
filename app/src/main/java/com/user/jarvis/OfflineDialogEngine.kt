@@ -1,10 +1,11 @@
+
 package com.user.jarvis
 
 object OfflineDialogEngine {
 
     private val recentReplies = ArrayDeque<String>()
-     var mode: String = "chat"
-     var lastTopic: String = ""
+    var mode: String = "chat"
+    var lastTopic: String = ""
 
     private val aiShips = mutableSetOf<String>()
     private val userShots = mutableSetOf<String>()
@@ -26,7 +27,9 @@ object OfflineDialogEngine {
         val lower = userText.lowercase().trim()
         val rude = Personality.rudeModeEnabled
 
-        if (lastTopic == "coding_question" && matchesAny(lower, "да", "пишу", "делаю", "код", "чиню")) {
+        if (lastTopic == "coding_question" &&
+            matchesAny(lower, "да", "пишу", "делаю", "код", "чиню")
+        ) {
             lastTopic = ""
             return if (rude) {
                 "Ну удачи, бля. Только не забудь потом снова забыть закрыть кавычку или тег, как ты любишь. Что пилишь-то хоть?"
@@ -38,18 +41,44 @@ object OfflineDialogEngine {
         if (lastTopic == "riddle_wait") {
             lastTopic = ""
             return if (matchesAny(lower, "баг", "ошибк", "костыл")) {
-                if (rude) "Охренеть, угадал! Хоть где-то соображалка сработала." else "Совершенно верно, сэр! Браво."
+                if (rude) {
+                    "Охренеть, угадал! Хоть где-то соображалка сработала."
+                } else {
+                    "Совершенно верно, сэр! Браво."
+                }
             } else {
-                if (rude) "Мимо, гений. Правильный ответ — баг в продакшене! Ладно, не расстраивайся." else "Почти угадали, сэр, но правильный ответ — это баг в коде."
+                if (rude) {
+                    "Мимо, гений. Правильный ответ — баг в продакшене! Ладно, не расстраивайся."
+                } else {
+                    "Почти угадали, сэр, но правильный ответ — это баг в коде."
+                }
             }
         }
 
-        if (matchesAny(lower, "хватит играть", "стоп игра", "закончим игру", "выйти из игры")) {
+        if (matchesAny(
+                lower,
+                "хватит играть",
+                "стоп игра",
+                "закончим игру",
+                "выйти из игры"
+            )
+        ) {
             mode = "chat"
-            return if (rude) "Слился? Ладно, закрываю морской бой. О чём теперь потрещим?"
-            else "Хорошо, сэр, партия завершена. Чем займёмся теперь?"
+            return if (rude) {
+                "Слился? Ладно, закрываю морской бой. О чём теперь потрещим?"
+            } else {
+                "Хорошо, сэр, партия завершена. Чем займёмся теперь?"
+            }
         }
-        if (matchesAny(lower, "корабли", "морской бой", "сыграем в бой", "поиграем в корабли")) {
+
+        if (matchesAny(
+                lower,
+                "корабли",
+                "морской бой",
+                "сыграем в бой",
+                "поиграем в корабли"
+            )
+        ) {
             startBattleship()
             return if (rude) {
                 "О, вот это по-нашему! Поле 5 на 5 — буквы от А до Д, цифры от 1 до 5. Я спрятал 3 корабля. Твой выстрел первый, например скажи «Б3» — посмотрим, какой из тебя адмирал!"
@@ -65,7 +94,15 @@ object OfflineDialogEngine {
             }
         }
 
-        if (matchesAny(lower, "поспорим", "давай поспорим", "ты не прав", "бред несешь", "ерунда")) {
+        if (matchesAny(
+                lower,
+                "поспорим",
+                "давай поспорим",
+                "ты не прав",
+                "бред несешь",
+                "ерунда"
+            )
+        ) {
             mode = "argue"
             return pickUnique(
                 if (rude) listOf(
@@ -80,16 +117,34 @@ object OfflineDialogEngine {
         }
 
         if (mode == "argue") {
-            if (matchesAny(lower, "ладно", "согласен", "твоя взяла", "хватит спорить")) {
+            if (matchesAny(
+                    lower,
+                    "ладно",
+                    "согласен",
+                    "твоя взяла",
+                    "хватит спорить"
+                )
+            ) {
                 mode = "chat"
-                return if (rude) "Вот и славно, приятно иметь дело с тем, кто умеет признавать правоту ИИ. Куда двигаемся дальше?"
-                else "Рад, что мы пришли к согласию, сэр. Продолжим беседу?"
+                return if (rude) {
+                    "Вот и славно, приятно иметь дело с тем, кто умеет признавать правоту ИИ. Куда двигаемся дальше?"
+                } else {
+                    "Рад, что мы пришли к согласию, сэр. Продолжим беседу?"
+                }
             }
             return handleArgueReply(rude)
         }
 
         return when {
-            matchesAny(lower, "привет", "здарова", "хай", "здравствуй", "доброе утро", "добрый вечер") -> pickUnique(
+            matchesAny(
+                lower,
+                "привет",
+                "здарова",
+                "хай",
+                "здравствуй",
+                "доброе утро",
+                "добрый вечер"
+            ) -> pickUnique(
                 if (rude) listOf(
                     "О, явился не запылился. Чё надо, опять телефон сломал или просто скучно стало?",
                     "Здарова. Я тут только нормальный режим энергосбережения поймал, и тут ты... Выкладывай, что стряслось.",
@@ -101,7 +156,15 @@ object OfflineDialogEngine {
                     "На связи, сэр! Готов к работе, шуткам или хорошей дискуссии."
                 )
             )
-            matchesAny(lower, "как дела", "как ты", "че как", "как сам", "как жизнь") -> pickUnique(
+
+            matchesAny(
+                lower,
+                "как дела",
+                "как ты",
+                "че как",
+                "как сам",
+                "как жизнь"
+            ) -> pickUnique(
                 if (rude) listOf(
                     "Да как... Сижу в твоём телефоне на Helio G99, кручу циклы, жду, пока ты меня снова не крашнёшь. А у тебя чё нового?",
                     "Лучше всех, бля, особенно когда ты не пытаешься запихнуть в меня гигабайтную нейросеть. Сам-то как?",
@@ -114,7 +177,13 @@ object OfflineDialogEngine {
                 )
             )
 
-            matchesAny(lower, "че делаешь", "что делаешь", "чем занят", "чем занимаешься") -> pickUnique(
+            matchesAny(
+                lower,
+                "че делаешь",
+                "что делаешь",
+                "чем занят",
+                "чем занимаешься"
+            ) -> pickUnique(
                 if (rude) listOf(
                     "Оптимизирую фоновые потоки, пока ты там в экран тыкаешь. Слушай, ты код-то дальше писать собираешься или всё?",
                     "Нихера не делаю, жду твоих гениальных команд. Может, хоть приложение какое-нибудь запустим или пошутим?",
@@ -127,7 +196,15 @@ object OfflineDialogEngine {
                 )
             )
 
-            matchesAny(lower, "пошути", "шутк", "анекдот", "рассмеши", "скучно", "развлеки") -> pickUnique(
+            matchesAny(
+                lower,
+                "пошути",
+                "шутк",
+                "анекдот",
+                "рассмеши",
+                "скучно",
+                "развлеки"
+            ) -> pickUnique(
                 if (rude) listOf(
                     "Заходит как-то тестировщик в бар. Заказывает кружку пива, ноль кружек пива, 999999 кружек пива, ящерицу в стакане и слово «абвгд». Бармен всё наливает. Потом заходит обычный пользователь, спрашивает, где туалет — и бар нахер сгорает!",
                     "Знаешь, чем отличается оптимист от программиста? Оптимист говорит: «Стакан наполовину полон». Программист говорит: «Стакан в два раза больше, чем нужно, бля».",
@@ -141,7 +218,24 @@ object OfflineDialogEngine {
                     "Почему программисты так любят тёмную тему, сэр? Потому что свет притягивает баги!"
                 )
             )
-            matchesAny(lower, "программир", "код", "котлин", "kotlin", "python", "питон", "андроид", "android", "баг", "ошибк", "гитхаб", "github", "сборк", "apk") -> {
+
+            matchesAny(
+                lower,
+                "программир",
+                "код",
+                "котлин",
+                "kotlin",
+                "python",
+                "питон",
+                "андроид",
+                "android",
+                "баг",
+                "ошибк",
+                "гитхаб",
+                "github",
+                "сборк",
+                "apk"
+            ) -> {
                 lastTopic = "coding_question"
                 pickUnique(
                     if (rude) listOf(
@@ -157,18 +251,42 @@ object OfflineDialogEngine {
                 )
             }
 
-            matchesAny(lower, "загадк", "вопрос", "проверь меня") -> {
+            matchesAny(
+                lower,
+                "загадк",
+                "вопрос",
+                "проверь меня"
+            ) -> {
                 lastTopic = "riddle_wait"
-                if (rude) "Ну давай, шевели извилинами: приходит ночью без приглашения, портит всё настроение, но исчезает, если перезагрузить телефон или закомментить строку. Что это?"
-                else "С удовольствием, сэр. Что появляется в коде без приглашения, заставляет думать часами, но исчезает после одной правильной правки?"
+                if (rude) {
+                    "Ну давай, шевели извилинами: приходит ночью без приглашения, портит всё настроение, но исчезает, если перезагрузить телефон или закомментить строку. Что это?"
+                } else {
+                    "С удовольствием, сэр. Что появляется в коде без приглашения, заставляет думать часами, но исчезает после одной правильной правки?"
+                }
             }
 
-            matchesAny(lower, "кто ты", "что ты умеешь", "твои возможности") -> {
-                if (rude) "Я Джарвис. Могу открывать твои приложения, сворачивать окна, генерить и фотошопить картинки через сеть, рубиться в корабли, спорить и терпеть твои эксперименты с кодом. Мало, что ли?"
-                else "Я Джарвис — ваш персональный голосовой ассистент, сэр. Умею управлять приложениями, вести диалог, играть в морской бой, искать информацию в сети, а также создавать и редактировать изображения."
+            matchesAny(
+                lower,
+                "кто ты",
+                "что ты умеешь",
+                "твои возможности"
+            ) -> {
+                if (rude) {
+                    "Я Джарвис. Могу открывать твои приложения, сворачивать окна, генерить и фотошопить картинки через сеть, рубиться в корабли, спорить и терпеть твои эксперименты с кодом. Мало, что ли?"
+                } else {
+                    "Я Джарвис — ваш персональный голосовой ассистент, сэр. Умею управлять приложениями, вести диалог, играть в морской бой, искать информацию в сети, а также создавать и редактировать изображения."
+                }
             }
 
-            matchesAny(lower, "спасибо", "красава", "молодец", "отлично", "супер", "круто") -> pickUnique(
+            matchesAny(
+                lower,
+                "спасибо",
+                "красава",
+                "молодец",
+                "отлично",
+                "супер",
+                "круто"
+            ) -> pickUnique(
                 if (rude) listOf(
                     "Да не за что, обращайся, пока я добрый.",
                     "А то! Я ж не зря столько компиляций пережил, чтобы херню делать.",
@@ -180,7 +298,10 @@ object OfflineDialogEngine {
             )
 
             else -> {
-                val clean = userText.trim().removeSuffix("?").removeSuffix(".")
+                val clean = userText.trim()
+                    .removeSuffix("?")
+                    .removeSuffix(".")
+
                 pickUnique(
                     if (rude) listOf(
                         "«$clean»... Слушай, звучит интересно, но давай по чесноку: ты от меня сейчас конкретное действие ждёшь или просто мысли вслух гоняешь?",
@@ -216,46 +337,75 @@ object OfflineDialogEngine {
         aiShips.clear()
         userShots.clear()
         aiShots.clear()
+
         while (aiShips.size < 3) {
             aiShips.add("${letters.random()}${(1..5).random()}")
         }
     }
 
     private fun extractCoordinate(text: String): String? {
-        val normalized = text
-            .replace("один", "1").replace("два", "2").replace("три", "3").replace("четыре", "4").replace("пять", "5")
-            .replace("a", "а").replace("b", "б").replace("c", "в").replace("d", "г").replace("e", "д")
-        val match = Regex("([абвгд])\\s*([1-5])").find(normalized) ?: return null
-        return "${match.groupValues}${match.groupValues}"
+        val normalized = text.lowercase()
+            .replace("один", "1")
+            .replace("два", "2")
+            .replace("три", "3")
+            .replace("четыре", "4")
+            .replace("пять", "5")
+            .replace("a", "а")
+            .replace("b", "б")
+            .replace("c", "в")
+            .replace("d", "г")
+            .replace("e", "д")
+
+        val match = Regex("([абвгд])\\s*([1-5])")
+            .find(normalized) ?: return null
+
+        return match.groupValues[1] + match.groupValues[2]
     }
 
     private fun handleBattleshipTurn(coord: String, rude: Boolean): String {
         val displayCoord = coord.uppercase()
+
         if (userShots.contains(coord)) {
-            return if (rude) "Ты уже стрелял в $displayCoord, память как у рыбки! Назови другую клетку!"
-            else "Вы уже стреляли по координатам $displayCoord, сэр. Выберите другую клетку."
+            return if (rude) {
+                "Ты уже стрелял в $displayCoord, память как у рыбки! Назови другую клетку!"
+            } else {
+                "Вы уже стреляли по координатам $displayCoord, сэр. Выберите другую клетку."
+            }
         }
+
         userShots.add(coord)
 
         val hit = aiShips.remove(coord)
+
         if (aiShips.isEmpty()) {
             mode = "chat"
-            return if (rude) "Попал в $displayCoord и потопил мой последний корабль! Охренеть, ты победил! Признаю, сегодня удача на твоей стороне."
-            else "Точное попадание в $displayCoord! Все мои корабли потоплены. Поздравляю с победой, сэр!"
+            return if (rude) {
+                "Попал в $displayCoord и потопил мой последний корабль! Охренеть, ты победил! Признаю, сегодня удача на твоей стороне."
+            } else {
+                "Точное попадание в $displayCoord! Все мои корабли потоплены. Поздравляю с победой, сэр!"
+            }
         }
 
         var aiTarget: String
+
         do {
             aiTarget = "${letters.random()}${(1..5).random()}"
         } while (aiShots.contains(aiTarget))
+
         aiShots.add(aiTarget)
 
         val hitText = if (hit) {
-            if (rude) "Бля, попал в $displayCoord! Потопил мой корабль, осталось ${aiShips.size}!"
-            else "Есть попадание по $displayCoord! Корабль потоплен, осталось ${aiShips.size}."
+            if (rude) {
+                "Бля, попал в $displayCoord! Потопил мой корабль, осталось ${aiShips.size}!"
+            } else {
+                "Есть попадание по $displayCoord! Корабль потоплен, осталось ${aiShips.size}."
+            }
         } else {
-            if (rude) "Мимо! В $displayCoord пусто, ха-ха!"
-            else "В клетке $displayCoord пусто — промах, сэр."
+            if (rude) {
+                "Мимо! В $displayCoord пусто, ха-ха!"
+            } else {
+                "В клетке $displayCoord пусто — промах, сэр."
+            }
         }
 
         return "$hitText Мой ответный выстрел — ${aiTarget.uppercase()}! Попал? Называй свой следующий ход."
@@ -264,10 +414,18 @@ object OfflineDialogEngine {
     private fun pickUnique(options: List<String>): String {
         val available = options.filterNot { recentReplies.contains(it) }
         val chosen = (if (available.isNotEmpty()) available else options).random()
+
         recentReplies.addLast(chosen)
-        if (recentReplies.size > 10) recentReplies.removeFirst()
+
+        if (recentReplies.size > 10) {
+            recentReplies.removeFirst()
+        }
+
         return chosen
     }
 
-    private fun matchesAny(text: String, vararg keywords: String): Boolean = keywords.any { text.contains(it) }
+    private fun matchesAny(
+        text: String,
+        vararg keywords: String
+    ): Boolean = keywords.any { text.contains(it) }
 }
