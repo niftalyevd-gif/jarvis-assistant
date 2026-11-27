@@ -47,19 +47,19 @@ class JarvisListeningService : Service() {
             onResult = { heard ->
                 onHeard(heard)
             },
-            onError = { mediaActive ->
+            onError = {
                 val nextDelay = when {
-                    voice.isInPhoneCall() -> 6000L
-                    awaitingCommandAfterWake -> 800L
-                    mediaActive -> 5000L
-                    else -> 2500L
+                    voice.isInPhoneCall() -> 7000L
+                    awaitingCommandAfterWake -> 1000L
+                    voice.isMediaPlaying() -> 6000L
+                    else -> 3500L
                 }
                 restartListening(nextDelay)
             }
         )
 
         voice.beepEnabled = false
-        restartListening(1500L)
+        restartListening(2000L)
     }
 
     override fun onStartCommand(
@@ -74,18 +74,18 @@ class JarvisListeningService : Service() {
         if (!running) return
 
         if (voice.isInPhoneCall()) {
-            restartListening(6000L)
+            restartListening(7000L)
             return
         }
 
         try {
             voice.startListening()
         } catch (_: Exception) {
-            restartListening(3000L)
+            restartListening(4000L)
         }
     }
 
-    private fun restartListening(delayMs: Long = 2500L) {
+    private fun restartListening(delayMs: Long = 3500L) {
         if (!running) return
 
         if (
@@ -111,7 +111,7 @@ class JarvisListeningService : Service() {
             .removePrefix("__INTERRUPTED__")
             .trim()
 
-        val nextIdleDelay = if (voice.isMediaPlaying()) 5000L else 2500L
+        val nextIdleDelay = if (voice.isMediaPlaying()) 6000L else 3500L
 
         if (text.isBlank()) {
             restartListening(nextIdleDelay)
@@ -135,18 +135,18 @@ class JarvisListeningService : Service() {
             if (command.isNotEmpty()) {
                 stopAwaiting()
                 JarvisCore.handleCommand(command)
-                delayMs = 1200L
+                delayMs = 1500L
             } else {
                 awaitingCommandAfterWake = true
                 awaitingSince = System.currentTimeMillis()
                 voice.beepEnabled = false
                 JarvisCore.speakQuick("Да, сэр?")
-                delayMs = 2200L
+                delayMs = 2400L
             }
         } else if (awaitingCommandAfterWake) {
             stopAwaiting()
             JarvisCore.handleCommand(text)
-            delayMs = 1200L
+            delayMs = 1500L
         }
 
         restartListening(delayMs)
