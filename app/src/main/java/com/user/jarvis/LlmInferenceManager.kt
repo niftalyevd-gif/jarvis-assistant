@@ -1,3 +1,4 @@
+
 package com.user.jarvis
 
 import android.content.Context
@@ -13,88 +14,198 @@ class LlmInferenceManager(
     private val modelPath: String
 ) {
     private var llmInference: LlmInference? = null
+
     private val lock = Mutex()
+
     private val history = ArrayDeque<Pair<String, String>>()
 
     var lastError: String = "Модель ещё инициализируется..."
         private set
 
+    companion object {
+        private const val MAX_HISTORY = 3
+        private const val MAX_USER_TEXT = 500
+        private const val MAX_ANSWER_TEXT = 500
+    }
+
     suspend fun initAsync() = withContext(Dispatchers.IO) {
         try {
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
-                .setMaxTokens(1024)
+                .setMaxTokens(256)
                 .setMaxTopK(64)
                 .build()
-            llmInference = LlmInference.createFromOptions(context, options)
+
+            llmInference = LlmInference.createFromOptions(
+                context,
+                options
+            )
+
             lastError = "Модель загружена"
+
         } catch (e: Throwable) {
             llmInference = null
-            lastError = "Ошибка модели: ${e.javaClass.simpleName} — ${e.message}"
+
+            lastError =
+                "Ошибка модели: ${e.javaClass.simpleName} — ${e.message}"
         }
     }
 
     private fun buildPrompt(userText: String): String {
-        val system = Personality.systemPrompt() +
-            "\nПравила ответа: " +
-            "1) Сначала ответь на вопрос по существу и точно, простыми словами. " +
-            "2) Только потом, если уместно, добавь короткую шутку. " +
-            "3) Если не знаешь ответ, честно скажи, что не знаешь. Не выдумывай слова и факты. " +
-            "4) Отвечай по-русски, 1–3 коротких предложения, без списков, смайликов и звёздочек."
+        val system = """
+            ${Personality.systemPrompt()}
+
+            Дополнительные правила общения:
+
+            Ты — Jarvis, личный голосовой помощник пользователя.
+            Всегда отвечай на русском языке.
+
+            Внимательно понимай смысл последнего сообщения пользователя.
+            Выполняй именно его просьбу.
+
+            Если пользователь просит рассказать шутку —
+            расскажи шутку.
+            Если пользователь задаёт вопрос —
+            ответь на этот вопрос.
+            Если пользователь просит что-то объяснить —
+            объясни это простыми словами.
+
+            Не заменяй просьбу пользователя случайным вопросом.
+            Не меняй тему без причины.
+            Не повторяй вопрос пользователя вместо ответа.
+
+            Отвечай естественно, как живой собеседник.
+            Можно иногда немного пошутить, если это уместно.
+            Не шути, если пользователь просит серьёзный ответ.
+
+            Обычно отвечай 1–3 короткими предложениями.
+            Не используй списки, если их не попросили.
+            Не добавляй ненужные вступления.
+            Не задавай вопрос в конце каждого ответа.
+
+            Если не знаешь ответ, честно скажи об этом.
+            Не выдумывай факты.
+
+            В первую очередь выполняй последнюю просьбу пользователя.
+        """.trimIndent()
+
         val sb = StringBuilder()
-        var first = true
-        for ((u, a) in history) {
+
+        // Системная инструкция — отдельный системный ход
+        sb.append("<start_of_turn>system\n")
+        sb.append(system)
+        sb.append("<end_of_turn>\n")
+
+        // Предыдущие сообщения
+        for ((user, assistant) in history) {
             sb.append("<start_of_turn>user\n")
-            if (first) {
-                sb.append(system).append("\n\n")
-                first = false
-            }
-            sb.append(u).append("<end_of_turn>\n<start_of_turn>model\n")
-            sb.append(a).append("<end_of_turn>\n")
+            sb.append(user)
+            sb.append("<end_of_turn>\n")
+
+            sb.append("<start_of_turn>model\n")
+            sb.append(assistant)
+            sb.append("<end_of_turn>\n")
         }
+
+        // Текущее сообщение
         sb.append("<start_of_turn>user\n")
-        if (first) sb.append(system).append("\n\n")
-        sb.append(userText).append("<end_of_turn>\n<start_of_turn>model\n")
+        sb.append(userText)
+        sb.append("<end_of_turn>\n")
+
+        // Модель должна продолжить ответ
+        sb.append("<start_of_turn>model\n")
+
         return sb.toString()
     }
 
-    private fun generate(engine: LlmInference, prompt: String): String {
-        val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-            .setTopK(30)
-            .setTemperature(0.5f)
-            .build()
-        val session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
+    private fun generate(
+        engine: LlmInference,
+        prompt: String
+    ): String {
+        val sessionOptions =
+            LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                .setTopK(40)
+                .setTemperature(0.7f)
+                .build()
+
+        val session = LlmInferenceSession.createFromOptions(
+            engine,
+            sessionOptions
+        )
+
         try {
             session.addQueryChunk(prompt)
+
             return session.generateResponse()
+
         } finally {
             session.close()
         }
     }
 
-    // Возвращает null, если модель не готова или сбой: тогда используем запасной движок
-    suspend fun reply(userText: String): String? = withContext(Dispatchers.IO) {
-        lock.withLock {
-            val engine = llmInference
-            if (engine == null) {
-                null
-            } else {
+    suspend fun reply(userText: String): String? =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val engine = llmInference
+
+                if (engine == null) {
+                    lastError = "Модель не загружена"
+                    return@withLock null
+                }
+
+                val cleanUserText = userText.trim()
+
+                if (cleanUserText.isBlank()) {
+                    return@withLock null
+                }
+
                 try {
-                    val raw = generate(engine, buildPrompt(userText))
-                    val answer = raw.replace("<end_of_turn>", "").replace("*", "").trim()
+                    val prompt = buildPrompt(
+                        cleanUserText.take(MAX_USER_TEXT)
+                    )
+
+                    val raw = generate(
+                        engine,
+                        prompt
+                    )
+
+                    val answer = raw
+                        .replace("<end_of_turn>", "")
+                        .replace("<start_of_turn>", "")
+                        .replace("<end_of_text>", "")
+                        .replace("*", "")
+                        .trim()
+
                     if (answer.isBlank()) {
-                        null
-                    } else {
-                        history.addLast(userText.take(200) to answer.take(300))
-                        while (history.size > 2) history.removeFirst()
-                        answer
+                        lastError = "Модель вернула пустой ответ"
+                        return@withLock null
                     }
+
+                    // Сохраняем разговор
+                    history.addLast(
+                        cleanUserText.take(MAX_USER_TEXT) to
+                            answer.take(MAX_ANSWER_TEXT)
+                    )
+
+                    while (history.size > MAX_HISTORY) {
+                        history.removeFirst()
+                    }
+
+                    lastError = "Модель отвечает"
+
+                    answer
+
                 } catch (e: Throwable) {
-                    lastError = "Сбой вывода: ${e.message}"
+                    lastError =
+                        "Сбой вывода: ${e.javaClass.simpleName} — ${e.message}"
+
                     null
                 }
             }
         }
+
+    fun clearHistory() {
+        history.clear()
     }
 
     fun close() {
@@ -102,5 +213,8 @@ class LlmInferenceManager(
             llmInference?.close()
         } catch (_: Throwable) {
         }
+
+        llmInference = null
+        history.clear()
     }
 }
