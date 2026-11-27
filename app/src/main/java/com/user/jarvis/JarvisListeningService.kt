@@ -17,11 +17,14 @@ class JarvisListeningService : Service() {
     private lateinit var voice: VoiceRecognitionManager
     private var running = false
     private var awaitingCommandAfterWake = false
+    private var awaitingSince = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val wakeWords = listOf(
         "джарвис", "джарвиса", "jarvis", "джарвез", "джарв", "сервис"
     )
+
+    private val restartRunnable = Runnable { startListeningLoop() }
 
     override fun onCreate() {
         super.onCreate()
@@ -33,6 +36,8 @@ class JarvisListeningService : Service() {
             onResult = { heard -> onHeard(heard) },
             onError = { restartListening() }
         )
+        // В фоне системный звук включения микрофона заглушён
+        voice.beepEnabled = false
 
         running = true
         startListeningLoop()
@@ -52,30 +57,44 @@ class JarvisListeningService : Service() {
         }
     }
 
-    private fun restartListening() {
+    private fun restartListening(delayMs: Long = 400L) {
         if (!running) return
-        mainHandler.postDelayed({ startListeningLoop() }, 50)
+        if (awaitingCommandAfterWake && System.currentTimeMillis() - awaitingSince > 10_000L) {
+            stopAwaiting()
+        }
+        mainHandler.removeCallbacks(restartRunnable)
+        mainHandler.postDelayed(restartRunnable, delayMs)
+    }
+
+    private fun stopAwaiting() {
+        awaitingCommandAfterWake = false
+        voice.beepEnabled = false
     }
 
     private fun onHeard(text: String) {
         val lower = text.lowercase().trim()
         val wake = wakeWords.firstOrNull { lower.contains(it) }
+        var delayMs = 400L
 
         if (wake != null) {
             val command = lower.substringAfter(wake).trim().trimStart(',', '.', '!', '?').trim()
             if (command.isNotEmpty()) {
-                awaitingCommandAfterWake = false
+                stopAwaiting()
                 JarvisCore.handleCommand(command)
             } else {
+                // Позвали по имени: отвечаем и включаем звук микрофона, чтобы было понятно, что слушает
                 awaitingCommandAfterWake = true
+                awaitingSince = System.currentTimeMillis()
+                voice.beepEnabled = true
                 JarvisCore.speakQuick("Да, сэр?")
+                delayMs = 1600L
             }
         } else if (awaitingCommandAfterWake && lower.isNotEmpty()) {
-            awaitingCommandAfterWake = false
+            stopAwaiting()
             JarvisCore.handleCommand(lower)
         }
 
-        restartListening()
+        restartListening(delayMs)
     }
 
     private fun startForegroundWithNotification() {
@@ -106,6 +125,7 @@ class JarvisListeningService : Service() {
 
     override fun onDestroy() {
         running = false
+        mainHandler.removeCallbacksAndMessages(null)
         voice.destroy()
         super.onDestroy()
     }
