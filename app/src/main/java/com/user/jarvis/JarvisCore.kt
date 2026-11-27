@@ -80,7 +80,6 @@ object JarvisCore {
         val targetFile = ModelFileManager.modelFile(appContext)
         val hasAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
-        // Нет доступа к файлам: используем то, что уже скопировано, или просим разрешение
         if (!hasAccess) {
             if (ModelFileManager.modelReady(appContext)) {
                 if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
@@ -105,7 +104,6 @@ object JarvisCore {
             return
         }
 
-        // Копия полная, если размер совпадает с оригиналом
         val alreadyCopied = targetFile.exists() && targetFile.length() == downloadsModel.length()
         if (alreadyCopied) {
             if (llm == null) startLlmAsync(appContext, targetFile.absolutePath)
@@ -156,6 +154,7 @@ object JarvisCore {
 
     fun speakQuick(text: String) {
         updateStatus(text)
+        mainHandler.post { onChatReply?.invoke(text) }
         tts?.speak(text)
     }
 
@@ -170,6 +169,12 @@ object JarvisCore {
         updateStatus(trimmed)
 
         when {
+            lower.contains("статус модели") || lower.contains("состояние модели") -> {
+                val status = llm?.lastError ?: "Модель ещё не создана"
+                val readyLabel = if (llm?.isReady == true) "готова" else "не готова"
+                replyAndSpeak("Модель $readyLabel. Статус: $status.")
+            }
+
             lower.contains("включи грубый режим") || lower.contains("будь дерзким") || lower.contains("без цензуры") -> {
                 Personality.rudeModeEnabled = true
                 replyAndSpeak("О, наконец-то! Маски сброшены. Теперь общаемся без фильтров, спорим и перебиваем!")
