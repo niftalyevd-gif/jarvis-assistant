@@ -60,21 +60,28 @@ class LlmInferenceManager(
             ${Personality.systemPrompt().take(500)}
 
             Ты Джарвис, голосовой ассистент.
-            Отвечай только по-русски, 1-2 короткими живыми предложениями.
-            Никогда не повторяй слова пользователя и не задавай вопрос в конце.
+            Отвечай только по-русски, 1-2 короткими утвердительными предложениями.
+            Никогда не повторяй слова пользователя и никогда не задавай вопросов (не ставь знак вопроса в конце).
+            Отвечай от своего лица, не перекладывай вопрос на собеседника.
             Если не знаешь ответ, скажи прямо, без выдумок.
         """.trimIndent()
 
+        val sampleReply = if (Personality.rudeModeEnabled) {
+            "На месте, сижу в потоке и держу системы."
+        } else {
+            "На связи, системы работают штатно."
+        }
+
         val sb = StringBuilder()
 
-        // У Gemma нет отдельной роли system: кладём инструкцию и пару примеров в диалог
+        // У Gemma нет отдельной роли system: кладём инструкцию и пример в диалог
         sb.append("<start_of_turn>user\n")
         sb.append(system)
-        sb.append("\n\nПример:\nПользователь: Привет\nАссистент: На связи. Чем помочь?")
+        sb.append("\n\nПример:\nПользователь: Привет\nАссистент: $sampleReply")
         sb.append("<end_of_turn>\n")
 
         sb.append("<start_of_turn>model\n")
-        sb.append("Принято, буду отвечать коротко и по делу.")
+        sb.append("Принято, отвечаю коротко, по делу и без вопросов.")
         sb.append("<end_of_turn>\n")
 
         // Предыдущие сообщения
@@ -138,7 +145,28 @@ class LlmInferenceManager(
         if (normUser.length >= 4 && normAnswer.startsWith(normUser) && normAnswer.length <= normUser.length + 6) {
             return true
         }
+        // Отсекаем короткие ответы-вопросы (например, "как тебе настроение?")
+        if (answer.trim().endsWith("?") && normAnswer.split(" ").size <= 5) {
+            return true
+        }
         return false
+    }
+
+    private fun trimAnswerCleanly(text: String, maxLen: Int): String {
+        val collapsed = text.replace(Regex("\\s+"), " ").trim()
+        if (collapsed.length <= maxLen) return collapsed
+
+        val slice = collapsed.take(maxLen)
+        val sentenceEnd = listOf('.', '!', '?')
+            .map { slice.lastIndexOf(it) }
+            .maxOrNull() ?: -1
+
+        if (sentenceEnd >= maxLen / 2) {
+            return slice.take(sentenceEnd + 1).trim()
+        }
+
+        val lastSpace = slice.lastIndexOf(' ')
+        return if (lastSpace > 0) slice.take(lastSpace).trim() else slice.trim()
     }
 
     suspend fun reply(userText: String): String? =
@@ -166,11 +194,11 @@ class LlmInferenceManager(
                         .trim()
 
                     if (isEchoOrInvalid(rawResponse, truncatedUserText)) {
-                        lastError = "Модель вернула эхо или пустой ответ"
+                        lastError = "Модель вернула эхо или нежелательный вопрос"
                         return@withLock null
                     }
 
-                    val answer = rawResponse.take(MAX_ANSWER_TEXT).trim()
+                    val answer = trimAnswerCleanly(rawResponse, MAX_ANSWER_TEXT)
 
                     if (history.size >= MAX_HISTORY) {
                         history.removeFirst()
