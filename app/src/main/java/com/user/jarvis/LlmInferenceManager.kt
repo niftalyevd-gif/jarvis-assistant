@@ -2,6 +2,7 @@ package com.user.jarvis
 
 import android.content.Context
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,8 +36,11 @@ class LlmInferenceManager(
 
     private fun buildPrompt(userText: String): String {
         val system = Personality.systemPrompt() +
-            "\nОтвечай по-русски, 1–2 коротких предложения, как в живой голосовой беседе. " +
-            "Без списков, без смайликов, без звёздочек."
+            "\nПравила ответа: " +
+            "1) Сначала ответь на вопрос по существу и точно, простыми словами. " +
+            "2) Только потом, если уместно, добавь короткую шутку. " +
+            "3) Если не знаешь ответ, честно скажи, что не знаешь. Не выдумывай слова и факты. " +
+            "4) Отвечай по-русски, 1–3 коротких предложения, без списков, смайликов и звёздочек."
         val sb = StringBuilder()
         var first = true
         for ((u, a) in history) {
@@ -54,6 +58,20 @@ class LlmInferenceManager(
         return sb.toString()
     }
 
+    private fun generate(engine: LlmInference, prompt: String): String {
+        val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+            .setTopK(30)
+            .setTemperature(0.5f)
+            .build()
+        val session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
+        try {
+            session.addQueryChunk(prompt)
+            return session.generateResponse()
+        } finally {
+            session.close()
+        }
+    }
+
     // Возвращает null, если модель не готова или сбой: тогда используем запасной движок
     suspend fun reply(userText: String): String? = withContext(Dispatchers.IO) {
         lock.withLock {
@@ -62,13 +80,13 @@ class LlmInferenceManager(
                 null
             } else {
                 try {
-                    val raw = engine.generateResponse(buildPrompt(userText))
+                    val raw = generate(engine, buildPrompt(userText))
                     val answer = raw.replace("<end_of_turn>", "").replace("*", "").trim()
                     if (answer.isBlank()) {
                         null
                     } else {
                         history.addLast(userText.take(200) to answer.take(300))
-                        while (history.size > 3) history.removeFirst()
+                        while (history.size > 2) history.removeFirst()
                         answer
                     }
                 } catch (e: Throwable) {
