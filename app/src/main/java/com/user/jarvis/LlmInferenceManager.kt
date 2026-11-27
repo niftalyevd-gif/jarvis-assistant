@@ -46,11 +46,11 @@ class LlmInferenceManager(
     }
 
     private fun buildPrompt(userText: String): String {
-        val system = """
-            Ты — голосовой ассистент Джарвис.
-            Отвечай только по-русски, грамотно, логично и по делу — 1-2 коротких предложения.
-            Не выдумывай странных сравнений и не повторяй одни и те же слова.
-            Не задавай вопросов в конце ответа.
+        val system = Personality.systemPrompt() + """
+
+            Отвечай только на последнюю реплику пользователя. Не выдумывай образы, сны, лес и метафоры.
+            Если не понял — скажи прямо, что не расслышал, и попроси повторить.
+            Запрещено повторять слова пользователя и задавать вопрос в конце.
         """.trimIndent()
 
         val sb = StringBuilder()
@@ -86,7 +86,7 @@ class LlmInferenceManager(
     private fun generate(engine: LlmInference, prompt: String): String {
         val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
             .setTopK(32)
-            .setTemperature(0.55f)
+            .setTemperature(0.28f)
             .build()
 
         val session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
@@ -112,12 +112,10 @@ class LlmInferenceManager(
         val words = norm.split(" ").filter { it.length >= 2 }
         if (words.size >= 4) {
             val counts = words.groupingBy { it }.eachCount()
-            // Если любое слово повторяется 3 и более раз в коротком ответе — это сбой/галлюцинация
             if (counts.values.any { it >= 3 }) return true
         }
 
-        // Отсекаем явный словесный мусор
-        val badTokens = listOf("наждака", "выбеленная", "лесу как в лесу")
+        val badTokens = listOf("наждака", "выбеленная", "лесу как в лесу", "лесн", "сны", "сон ", "туман")
         if (badTokens.any { norm.contains(it) }) return true
 
         return false
