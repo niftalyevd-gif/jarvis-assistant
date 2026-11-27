@@ -57,6 +57,8 @@ class JarvisListeningService : Service() {
         }
     }
 
+    private var loudHits = 0
+
     private val watchRunnable = Runnable {
         if (!running || screenOff) return@Runnable
 
@@ -67,15 +69,20 @@ class JarvisListeningService : Service() {
 
         sniffExecutor.execute {
             if (!running || screenOff) return@execute
-            val voiceDetected = voice.sniffVoiceActivity(durationMs = 1000L, rmsThreshold = 220.0)
+            val voiceDetected = voice.sniffVoiceActivity(durationMs = 700L, rmsThreshold = 1400.0)
             mainHandler.post {
                 if (!running || screenOff) return@post
                 if (!voiceDetected) {
-                    scheduleNextCheck(1200L)
+                    loudHits = 0
+                    scheduleNextCheck(2200L)
                     return@post
                 }
-
-                // Голос зафиксирован на низкой громкости — проверяем, не позвали ли Джарвиса
+                loudHits++
+                if (loudHits < 2) {
+                    scheduleNextCheck(400L)
+                    return@post
+                }
+                loudHits = 0
                 voice.startListening()
             }
         }
@@ -116,11 +123,7 @@ class JarvisListeningService : Service() {
         scheduleNextCheck(1200L)
     }
 
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int
-    ): Int {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return START_STICKY
     }
 
@@ -133,10 +136,7 @@ class JarvisListeningService : Service() {
     private fun onHeard(rawText: String) {
         if (!running) return
 
-        val text = rawText
-            .removePrefix("__INTERRUPTED__")
-            .trim()
-
+        val text = rawText.removePrefix("__INTERRUPTED__").trim()
         if (text.isBlank()) {
             scheduleNextCheck(1200L)
             return
@@ -146,12 +146,7 @@ class JarvisListeningService : Service() {
         val wake = wakeWords.firstOrNull { word -> lower.contains(word) }
 
         if (wake != null) {
-            val command = lower
-                .substringAfter(wake)
-                .trim()
-                .trimStart(',', '.', '!', '?')
-                .trim()
-
+            val command = lower.substringAfter(wake).trim().trimStart(',', '.', '!', '?').trim()
             JarvisCore.stopSpeaking()
 
             if (command.isNotEmpty()) {
@@ -178,32 +173,25 @@ class JarvisListeningService : Service() {
             return
         }
 
-        // Если слова "Джарвис" не было — молчим и уходим обратно в сон
         scheduleNextCheck(1200L)
     }
 
     private fun startForegroundWithNotification() {
         val channelId = "jarvis_listening"
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
                 "Джарвис слушает",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Чувствительный режим ожидания слова «Джарвис»"
+                description = "Ждёт слово «Джарвис»"
             }
-
-            getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
 
-        val notification = NotificationCompat.Builder(
-            this,
-            channelId
-        )
+        val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Джарвис в спящем режиме")
-            .setContentText("Ждёт слово «Джарвис»; молчит при блокировке, видео и звонках")
+            .setContentText("Ждёт слово «Джарвис»; молчит при видео и звонках")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -231,7 +219,5 @@ class JarvisListeningService : Service() {
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? {
-        return null
-    }
+    override fun onBind(intent: Intent?): IBinder? = null
 }
