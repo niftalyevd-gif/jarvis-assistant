@@ -1,3 +1,4 @@
+
 package com.user.jarvis
 
 import android.app.NotificationChannel
@@ -15,53 +16,81 @@ import androidx.core.app.ServiceCompat
 class JarvisListeningService : Service() {
 
     private lateinit var voice: VoiceRecognitionManager
+
+    @Volatile
     private var running = false
+
     private var awaitingCommandAfterWake = false
     private var awaitingSince = 0L
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val wakeWords = listOf(
-        "джарвис", "джарвиса", "jarvis", "джарвез", "джарв", "сервис"
+        "джарвис",
+        "джарвиса",
+        "jarvis",
+        "джарвез",
+        "джарв",
+        "сервис"
     )
 
-    private val restartRunnable = Runnable { startListeningLoop() }
+    private val restartRunnable = Runnable {
+        startListeningLoop()
+    }
 
     override fun onCreate() {
         super.onCreate()
+
+        running = true
+
         JarvisCore.init(applicationContext)
+
         startForegroundWithNotification()
 
         voice = VoiceRecognitionManager(
             context = this,
-            onResult = { heard -> onHeard(heard) },
-            onError = { restartListening() }
+            onResult = { heard ->
+                onHeard(heard)
+            },
+            onError = {
+                restartListening()
+            }
         )
-        // В фоне системный звук включения микрофона заглушён
+
+        // В фоне не включаем звук системного сигнала распознавания.
         voice.beepEnabled = false
 
-        running = true
         startListeningLoop()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
         return START_STICKY
     }
 
     private fun startListeningLoop() {
-        if (running) {
-            try {
-                voice.startListening()
-            } catch (_: Exception) {
-                restartListening()
-            }
+        if (!running) return
+
+        try {
+            voice.startListening()
+        } catch (_: Exception) {
+            restartListening()
         }
     }
 
-    private fun restartListening(delayMs: Long = 400L) {
+    private fun restartListening(delayMs: Long = 500L) {
         if (!running) return
-        if (awaitingCommandAfterWake && System.currentTimeMillis() - awaitingSince > 10_000L) {
+
+        if (
+            awaitingCommandAfterWake &&
+            System.currentTimeMillis() - awaitingSince > 10_000L
+        ) {
             stopAwaiting()
         }
+
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.postDelayed(restartRunnable, delayMs)
     }
@@ -71,27 +100,64 @@ class JarvisListeningService : Service() {
         voice.beepEnabled = false
     }
 
-    private fun onHeard(text: String) {
+    private fun onHeard(rawText: String) {
+        if (!running) return
+
+        // Убираем технический маркер распознавания.
+        val text = rawText
+            .removePrefix("__INTERRUPTED__")
+            .trim()
+
+        if (text.isBlank()) {
+            restartListening()
+            return
+        }
+
         val lower = text.lowercase().trim()
-        val wake = wakeWords.firstOrNull { lower.contains(it) }
-        var delayMs = 400L
+
+        val wake = wakeWords.firstOrNull { word ->
+            lower.contains(word)
+        }
+
+        var delayMs = 500L
 
         if (wake != null) {
-            val command = lower.substringAfter(wake).trim().trimStart(',', '.', '!', '?').trim()
+            val command = lower
+                .substringAfter(wake)
+                .trim()
+                .trimStart(',', '.', '!', '?')
+                .trim()
+
+            // Если Джарвис сейчас говорит, прекращаем его речь,
+            // когда пользователь снова обращается к нему.
+            JarvisCore.stopSpeaking()
+
             if (command.isNotEmpty()) {
                 stopAwaiting()
+
                 JarvisCore.handleCommand(command)
+
+                delayMs = 700L
             } else {
-                // Позвали по имени: отвечаем и включаем звук микрофона, чтобы было понятно, что слушает
+                // Пользователь позвал Джарвиса по имени.
                 awaitingCommandAfterWake = true
                 awaitingSince = System.currentTimeMillis()
-                voice.beepEnabled = true
+
+                voice.beepEnabled = false
+
                 JarvisCore.speakQuick("Да, сэр?")
-                delayMs = 1600L
+
+                // Даём TTS время произнести короткую реплику,
+                // прежде чем снова включать микрофон.
+                delayMs = 2200L
             }
-        } else if (awaitingCommandAfterWake && lower.isNotEmpty()) {
+
+        } else if (awaitingCommandAfterWake) {
             stopAwaiting()
-            JarvisCore.handleCommand(lower)
+
+            JarvisCore.handleCommand(text)
+
+            delayMs = 700L
         }
 
         restartListening(delayMs)
@@ -99,20 +165,29 @@ class JarvisListeningService : Service() {
 
     private fun startForegroundWithNotification() {
         val channelId = "jarvis_listening"
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
                 "Джарвис слушает",
                 NotificationManager.IMPORTANCE_LOW
-            )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            ).apply {
+                description = "Фоновое голосовое управление Джарвисом"
+            }
+
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
         }
 
-        val notification = NotificationCompat.Builder(this, channelId)
+        val notification = NotificationCompat.Builder(
+            this,
+            channelId
+        )
             .setContentTitle("Джарвис активен")
-            .setContentText("Скажите «Джарвис» в любой момент")
+            .setContentText("Скажите «Джарвис», чтобы обратиться к помощнику")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
 
         ServiceCompat.startForeground(
@@ -125,10 +200,17 @@ class JarvisListeningService : Service() {
 
     override fun onDestroy() {
         running = false
+
         mainHandler.removeCallbacksAndMessages(null)
-        voice.destroy()
+
+        if (::voice.isInitialized) {
+            voice.destroy()
+        }
+
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder? {
+        return null
+    }
 }
