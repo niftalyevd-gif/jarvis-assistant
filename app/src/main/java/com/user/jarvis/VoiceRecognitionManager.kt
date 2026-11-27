@@ -3,13 +3,18 @@ package com.user.jarvis
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import kotlin.math.sqrt
 
 class VoiceRecognitionManager(
     context: Context,
@@ -20,14 +25,20 @@ class VoiceRecognitionManager(
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
 
-    var beepEnabled: Boolean = true
+    var beepEnabled: Boolean = false
 
     private var recognizer: SpeechRecognizer? = null
     private var wasInterrupted = false
     private var listening = false
 
+    @Volatile
+    private var sniffing = false
+
     private val audio =
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private val powerManager =
+        appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
 
     private val interruptRunnable = Runnable {
         if (Personality.rudeModeEnabled && listening) {
@@ -51,11 +62,19 @@ class VoiceRecognitionManager(
             )
             putExtra(
                 RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                true
+                false
             )
             putExtra(
                 RecognizerIntent.EXTRA_MAX_RESULTS,
                 1
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                900L
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                900L
             )
         }
 
@@ -123,6 +142,10 @@ class VoiceRecognitionManager(
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
+    fun isScreenInteractive(): Boolean {
+        return powerManager.isInteractive
+    }
+
     fun isInPhoneCall(): Boolean {
         return when (audio.mode) {
             AudioManager.MODE_IN_CALL,
@@ -134,6 +157,77 @@ class VoiceRecognitionManager(
 
     fun isMediaPlaying(): Boolean {
         return audio.isMusicActive
+    }
+
+    fun canSilentlySniff(): Boolean {
+        return isScreenInteractive() && !isInPhoneCall() && !isMediaPlaying() && !listening
+    }
+
+    /**
+     * Низкий порог чувствительности (rmsThreshold = 220.0), чтобы слышать спокойный голос
+     * без необходимости орать в микрофон.
+     */
+    @SuppressLint("MissingPermission")
+    fun sniffVoiceActivity(durationMs: Long = 1000L, rmsThreshold: Double = 220.0): Boolean {
+        if (sniffing || !canSilentlySniff()) return false
+        sniffing = true
+
+        val sampleRate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) {
+            sniffing = false
+            return false
+        }
+
+        var recorder: AudioRecord? = null
+        return try {
+            recorder = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2
+            )
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                false
+            } else {
+                recorder.startRecording()
+                val buffer = ShortArray(minBuf / 2)
+                val endTime = System.currentTimeMillis() + durationMs
+                var maxRms = 0.0
+
+                while (System.currentTimeMillis() < endTime) {
+                    if (!canSilentlySniff()) break
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read > 0) {
+                        var sumSq = 0.0
+                        for (i in 0 until read) {
+                            val s = buffer[i].toDouble()
+                            sumSq += s * s
+                        }
+                        val rms = sqrt(sumSq / read)
+                        if (rms > maxRms) maxRms = rms
+                    }
+                }
+                maxRms >= rmsThreshold
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            try {
+                recorder?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                recorder?.release()
+            } catch (_: Exception) {
+            }
+            sniffing = false
+        }
     }
 
     private fun releaseRecognizer() {
@@ -187,6 +281,7 @@ class VoiceRecognitionManager(
 
     fun destroy() {
         handler.removeCallbacks(interruptRunnable)
+        sniffing = false
         listening = false
         releaseRecognizer()
     }
