@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 object ImageEditorManager {
 
     // Бесплатный токен Hugging Face: huggingface.co -> Settings -> Access Tokens, тип Read.
-    private const val HF_FREE_TOKEN = ""
+    private const val HF_FREE_TOKEN = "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"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
@@ -132,9 +132,9 @@ object ImageEditorManager {
         val builder = Request.Builder()
             .url(modelUrl)
             .post(imageBytes.toRequestBody("image/jpeg".toMediaType()))
-        if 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 {
-            builder.addHeader("Authorization", "Bearer $HF_FREE_TOKEN")
-        }
+        if (HF_FREE_TOKEN.isNotBlank()) {
+    builder.addHeader("Authorization", "Bearer $HF_FREE_TOKEN")
+}
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw Exception(hfError(response.code))
@@ -171,7 +171,9 @@ object ImageEditorManager {
     }
 
     private fun hfError(code: Int): String {
-        if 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 {
+        if (HF_FREE_TOKEN.isNotBlank()) {
+    builder.addHeader("Authorization", "Bearer $HF_FREE_TOKEN")
+} 
             return "Токен пустой. В ImageEditorManager.kt впиши HF_FREE_TOKEN. Токен берётся на huggingface.co/settings/tokens, тип Read."
         }
         return "Hugging Face ответил кодом $code. Проверь токен или подожди, модель ещё грузится."
