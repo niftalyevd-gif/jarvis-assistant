@@ -59,18 +59,22 @@ class LlmInferenceManager(
         val system = """
             ${Personality.systemPrompt().take(500)}
 
-            Ты Джарвис, личный голосовой помощник пользователя.
-            Отвечай по-русски, 1-2 короткими предложениями.
-            Отвечай строго на последнее сообщение пользователя.
-            Не повторяй вопрос и не задавай вопрос в конце ответа.
-            Если не знаешь ответ, так и скажи. Не выдумывай факты.
+            Ты Джарвис, голосовой ассистент.
+            Отвечай только по-русски, 1-2 короткими живыми предложениями.
+            Никогда не повторяй слова пользователя и не задавай вопрос в конце.
+            Если не знаешь ответ, скажи прямо, без выдумок.
         """.trimIndent()
 
         val sb = StringBuilder()
 
-        // У Gemma нет отдельной роли system: кладём инструкцию в первый ход user
+        // У Gemma нет отдельной роли system: кладём инструкцию и пару примеров в диалог
         sb.append("<start_of_turn>user\n")
         sb.append(system)
+        sb.append("\n\nПример:\nПользователь: Привет\nАссистент: На связи. Чем помочь?")
+        sb.append("<end_of_turn>\n")
+
+        sb.append("<start_of_turn>model\n")
+        sb.append("Принято, буду отвечать коротко и по делу.")
         sb.append("<end_of_turn>\n")
 
         // Предыдущие сообщения
@@ -119,6 +123,24 @@ class LlmInferenceManager(
         }
     }
 
+    private fun normalizeForCompare(text: String): String {
+        return text.lowercase()
+            .replace(Regex("[\\p{Punct}«»—–…]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun isEchoOrInvalid(answer: String, userText: String): Boolean {
+        val normAnswer = normalizeForCompare(answer)
+        val normUser = normalizeForCompare(userText)
+        if (normAnswer.isBlank()) return true
+        if (normAnswer == normUser) return true
+        if (normUser.length >= 4 && normAnswer.startsWith(normUser) && normAnswer.length <= normUser.length + 6) {
+            return true
+        }
+        return false
+    }
+
     suspend fun reply(userText: String): String? =
         withContext(Dispatchers.IO) {
             lock.withLock {
@@ -139,8 +161,16 @@ class LlmInferenceManager(
                 val prompt = buildPrompt(truncatedUserText)
 
                 return@withLock try {
-                    val rawResponse = generate(engine, prompt).trim()
-                    val answer = rawResponse.take(MAX_ANSWER_TEXT)
+                    val rawResponse = generate(engine, prompt)
+                        .substringBefore("<end_of_turn>")
+                        .trim()
+
+                    if (isEchoOrInvalid(rawResponse, truncatedUserText)) {
+                        lastError = "Модель вернула эхо или пустой ответ"
+                        return@withLock null
+                    }
+
+                    val answer = rawResponse.take(MAX_ANSWER_TEXT).trim()
 
                     if (history.size >= MAX_HISTORY) {
                         history.removeFirst()
