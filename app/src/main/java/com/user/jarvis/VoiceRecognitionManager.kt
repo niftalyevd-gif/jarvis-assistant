@@ -14,7 +14,7 @@ import android.speech.SpeechRecognizer
 class VoiceRecognitionManager(
     context: Context,
     private val onResult: (String) -> Unit,
-    private val onError: (Boolean) -> Unit,
+    private val onError: () -> Unit,
     private val onRmsLevel: ((Float) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
@@ -90,7 +90,7 @@ class VoiceRecognitionManager(
             handler.removeCallbacks(interruptRunnable)
             listening = false
             releaseRecognizer()
-            onError(audio.isMusicActive)
+            onError()
         }
 
         override fun onResults(results: Bundle?) {
@@ -106,7 +106,7 @@ class VoiceRecognitionManager(
             releaseRecognizer()
 
             if (text.isBlank()) {
-                onError(audio.isMusicActive)
+                onError()
                 return
             }
 
@@ -155,14 +155,14 @@ class VoiceRecognitionManager(
 
         if (isInPhoneCall()) {
             releaseRecognizer()
-            onError(true)
+            onError()
             return
         }
 
         releaseRecognizer()
 
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onError(audio.isMusicActive)
+            onError()
             return
         }
 
@@ -174,7 +174,7 @@ class VoiceRecognitionManager(
             r.startListening(recognizerIntent)
         } catch (_: Exception) {
             releaseRecognizer()
-            onError(audio.isMusicActive)
+            onError()
         }
     }
 
