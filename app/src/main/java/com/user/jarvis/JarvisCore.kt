@@ -220,7 +220,19 @@ object JarvisCore {
             }
 
             else -> {
-                if (GameRouter.isGameTurn(trimmed)) {
+                val codeReply = CodeMentor.tryAnswer(trimmed)
+                if (codeReply != null) {
+                    replyAndSpeak(combineInterrupt(interrupted, codeReply))
+                    return
+                }
+                if (isNonsenseComplaint(lower)) {
+                    val fix = if (Personality.rudeModeEnabled) {
+                        "Да, понесло. Повтори нормальной фразой, отвечу по делу."
+                    } else {
+                        "Сбился с ответа, сэр. Повторите, пожалуйста, короче."
+                    }
+                    replyAndSpeak(fix)
+                } else if (GameRouter.isGameTurn(trimmed)) {
                     val baseReply = OfflineDialogEngine.generateReply(trimmed)
                     replyAndSpeak(combineInterrupt(interrupted, baseReply))
                 } else {
@@ -233,6 +245,11 @@ object JarvisCore {
                 }
             }
         }
+    }
+
+    private fun isNonsenseComplaint(lower: String): Boolean {
+        return listOf("несешь", "несёшь", "бред", "чушь", "ерунд", "что ты говоришь", "ты о чем", "ты о чём")
+            .any { lower.contains(it) }
     }
 
     private fun combineInterrupt(interrupted: Boolean, replyText: String): String {
