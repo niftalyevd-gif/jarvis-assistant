@@ -1,7 +1,8 @@
-
 package com.user.jarvis
 
 import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -52,7 +53,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Инициализация журнала ошибок
         CrashLogger.init(applicationContext)
 
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -206,6 +206,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+            syncBackgroundButtonState()
+
             addTextMessageToChat(
                 "Системы онлайн, сэр. Можете говорить или писать сюда.",
                 isUser = false
@@ -222,6 +224,29 @@ class MainActivity : AppCompatActivity() {
 
             setContentView(errorView)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncBackgroundButtonState()
+    }
+
+    private fun isListeningServiceRunning(): Boolean {
+        val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        @Suppress("DEPRECATION")
+        for (service in manager.getRunningServices(Int.MAX_VALUE)) {
+            if (JarvisListeningService::class.java.name == service.service.className) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun syncBackgroundButtonState() {
+        val running = isListeningServiceRunning()
+        backgroundModeOn = running
+        findViewById<Button>(R.id.backgroundModeButton)?.text =
+            if (running) "ФОН: ВКЛ" else "ФОН: ВЫКЛ"
     }
 
     private fun processUserMessage(text: String) {
