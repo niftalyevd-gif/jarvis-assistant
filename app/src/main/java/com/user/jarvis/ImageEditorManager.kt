@@ -52,8 +52,7 @@ object ImageEditorManager {
                 val englishPrompt = translateToEnglishFree(rawRussianPrompt)
                 val encoded = URLEncoder.encode(englishPrompt, "UTF-8")
                 val seed = (1000..999999).random()
-                val url = "https://pollinations.ai"
-
+                val url = "https://image.pollinations.ai/prompt/$encoded?width=768&height=768&nologo=true&seed=$seed"
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "Mozilla/5.0")
