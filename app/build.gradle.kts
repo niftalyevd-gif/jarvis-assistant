@@ -59,8 +59,4 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     
     implementation("org.json:json:20240303")
-
-    // ВЕРСИЯ 0.1.3 (РАБОЧАЯ)
-    implementation("xyz.rementia:openwakeword:0.1.3")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
