@@ -34,7 +34,6 @@ class JarvisListeningService : Service() {
         startForegroundWithNotification()
 
         // 1. Движок Wake Word (порог 0.1f)
-        // Если здесь ошибка - попробуй заменить на WakeWordEngine.WakeWordModel(...)
         val models = listOf(
             WakeWordModel("Jarvis", "jarvis.onnx", threshold = 0.1f)
         )
