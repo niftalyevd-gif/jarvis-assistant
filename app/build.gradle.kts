@@ -43,25 +43,20 @@ dependencies {
     // Основные библиотеки Android
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    
-    // Библиотека Material Design (уже была у тебя, она нужна для BottomSheetDialog)
     implementation("com.google.android.material:material:1.12.0")
-    
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.activity:activity-ktx:1.9.0")
 
-    // Твой ИИ (MediaPipe и Sherpa)
+    // Твой локальный ИИ (MediaPipe и Sherpa)
     implementation("com.google.mediapipe:tasks-genai:0.10.27")
     implementation(files("libs/sherpa-onnx.aar"))
     
     // Сеть и JSON
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.json:json:20240303") // <--- ДОБАВЛЕНО: для работы с JSONObject в ImageEditorManager
-    
-    // Корутины (для асинхронной работы)
+    implementation("org.json:json:20240303") 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    
-    // НОВОЕ: Библиотека для Wake Word (как у Siri)
+
+    // НОВЫЕ БИБЛИОТЕКИ ДЛЯ WAKE WORD (СЛУШАТЬ СЛОВО "ДЖАРВИС" В ФОНЕ)
     implementation("xyz.rementia:openwakeword:0.1.5")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
