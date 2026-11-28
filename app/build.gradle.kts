@@ -38,7 +38,6 @@ android {
         viewBinding = true
     }
 
-    // ПРАВИЛЬНЫЙ СИНТАКСИС ДЛЯ GRADLE 9.9.2 (через +=)
     packaging {
         jniLibs {
             pickFirsts += "lib/arm64-v8a/libonnxruntime.so"
@@ -48,7 +47,6 @@ android {
 }
 
 dependencies {
-    // === ТВОИ ОРИГИНАЛЬНЫЕ ЗАВИСИМОСТИ ===
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
@@ -62,7 +60,7 @@ dependencies {
     
     implementation("org.json:json:20240303")
 
-    // === ДОБАВЛЕНО ДЛЯ WAKE WORD ===
+    // ВЕРСИЯ 0.1.3 (РАБОЧАЯ)
     implementation("xyz.rementia:openwakeword:0.1.3")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
