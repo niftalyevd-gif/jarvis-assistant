@@ -37,6 +37,13 @@ android {
     buildFeatures {
         viewBinding = true
     }
+
+    // НОВЫЙ БЛОК: решает конфликт одинаковых нативных библиотек
+    packaging {
+        jniLibs {
+            pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
+        }
+    }
 }
 
 dependencies {
@@ -56,7 +63,7 @@ dependencies {
     implementation("org.json:json:20240303") 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    // НОВЫЕ БИБЛИОТЕКИ ДЛЯ WAKE WORD (СЛУШАТЬ СЛОВО "ДЖАРВИС" В ФОНЕ)
+    // НОВЫЕ БИБЛИОТЕКИ ДЛЯ WAKE WORD
     implementation("xyz.rementia:openwakeword:0.1.5")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
