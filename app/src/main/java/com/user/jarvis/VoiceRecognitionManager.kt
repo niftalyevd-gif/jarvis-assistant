@@ -143,7 +143,6 @@ class VoiceRecognitionManager(
     }
 
     @SuppressLint("MissingPermission")
-    // СНИЗИЛИ ПОРОГ ДО 300.0, увеличили время до 1500мс
     fun sniffVoiceActivity(durationMs: Long = 1500L, rmsThreshold: Double = 300.0): Boolean {
         if (sniffing || !canSilentlySniff()) return false
         sniffing = true
@@ -192,8 +191,6 @@ class VoiceRecognitionManager(
                     }
                 }
                 
-                // Проверяем не только громкость, но и разницу (динамику) звука
-                // Если разница между максимумом и минимумом большая - это голос, а не гул
                 val dynamicRange = maxRms - minRms
                 maxRms >= rmsThreshold && dynamicRange > 150.0
             }
@@ -258,17 +255,13 @@ class VoiceRecognitionManager(
 
     private fun silenceSystemSounds() {
         try {
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-            audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
-            audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+            audio.setStreamSolo(AudioManager.STREAM_VOICE_CALL, true)
         } catch (_: Exception) {}
     }
 
     private fun restoreSystemVolume() {
         try {
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
-            audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
-            audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+            audio.setStreamSolo(AudioManager.STREAM_VOICE_CALL, false)
         } catch (_: Exception) {}
     }
 
