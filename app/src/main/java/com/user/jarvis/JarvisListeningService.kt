@@ -98,6 +98,8 @@ class JarvisListeningService : Service() {
             voskModel = Model(actualModelDir.absolutePath)
             val recognizer = Recognizer(voskModel, 16000.0f)
             voskService = SpeechService(recognizer, 16000.0f)
+            
+            // ДОБАВЛЕН ВТОРОЙ АРГУМЕНТ 16000
             voskService?.startListening(object : RecognitionListener {
                 override fun onPartialResult(hypothesis: String?) {
                     if (hypothesis != null) {
@@ -120,7 +122,7 @@ class JarvisListeningService : Service() {
                 override fun onFinalResult(hypothesis: String?) {}
                 override fun onError(exception: Exception?) {}
                 override fun onTimeout() {}
-            })
+            }, 16000)
         } catch (e: Exception) {
             CrashLogger.log("ОШИБКА ЗАПУСКА VOSK", e)
         }
@@ -139,7 +141,8 @@ class JarvisListeningService : Service() {
     private fun restartVosk() {
         if (!running) return
         mainHandler.postDelayed({
-            voskService?.startListening()
+            // ПЕРЕЗАПУСКАЕМ С ТЕМ ЖЕ АРГУМЕНТОМ 16000
+            voskService?.startListening(null, 16000)
         }, 1000L)
     }
 
