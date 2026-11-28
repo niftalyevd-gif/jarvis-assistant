@@ -64,5 +64,4 @@ dependencies {
 
     // === ДОБАВЛЕНО ДЛЯ WAKE WORD ===
     implementation("xyz.rementia:openwakeword:0.1.5")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
