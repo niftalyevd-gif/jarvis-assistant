@@ -33,11 +33,7 @@ class JarvisListeningService : Service() {
     private val sniffExecutor = Executors.newSingleThreadExecutor()
 
     private val wakeWords = listOf(
-        "джарвис",
-        "джарвиса",
-        "jarvis",
-        "джарвез",
-        "джарв"
+        "джарвис", "джарвиса", "jarvis", "джарвез", "джарв"
     )
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -67,15 +63,14 @@ class JarvisListeningService : Service() {
 
         sniffExecutor.execute {
             if (!running || screenOff) return@execute
-            // Золотая середина: слушаем 1.2 сек, порог 1200 (не пищим на каждый шорох)
-            val voiceDetected = voice.sniffVoiceActivity(durationMs = 1200L, rmsThreshold = 1200.0)
+            // ПОРОГ 300.0 (очень чувствительный), время 1500мс
+            val voiceDetected = voice.sniffVoiceActivity(durationMs = 1500L, rmsThreshold = 300.0)
             mainHandler.post {
                 if (!running || screenOff) return@post
                 if (!voiceDetected) {
-                    scheduleNextCheck(2000L) // Спим 2 секунды, чтобы не жрать батарею
+                    scheduleNextCheck(2000L)
                     return@post
                 }
-                // Если услышали голос, запускаем распознавание (звуки отключим в VoiceRecognitionManager)
                 voice.startListening()
             }
         }
@@ -100,9 +95,7 @@ class JarvisListeningService : Service() {
 
         voice = VoiceRecognitionManager(
             context = this,
-            onResult = { heard ->
-                onHeard(heard)
-            },
+            onResult = { heard -> onHeard(heard) },
             onError = {
                 if (awaitingCommandAfterWake && System.currentTimeMillis() - awaitingSince <= 8_000L) {
                     voice.startListening()
@@ -184,7 +177,7 @@ class JarvisListeningService : Service() {
 
         val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Джарвис в спящем режиме")
-            .setContentText("Ждёт слово «Джарвис»; не издает лишних звуков")
+            .setContentText("Скажите «Джарвис» для активации")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
