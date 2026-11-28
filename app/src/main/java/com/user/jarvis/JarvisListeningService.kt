@@ -51,38 +51,31 @@ class JarvisListeningService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOff = false
-                    scheduleNextCheck(1200L)
+                    scheduleNextCheck(1500L)
                 }
             }
         }
     }
 
-    private var loudHits = 0
-
     private val watchRunnable = Runnable {
         if (!running || screenOff) return@Runnable
 
         if (!voice.canSilentlySniff()) {
-            scheduleNextCheck(3500L)
+            scheduleNextCheck(2500L)
             return@Runnable
         }
 
         sniffExecutor.execute {
             if (!running || screenOff) return@execute
-            val voiceDetected = voice.sniffVoiceActivity(durationMs = 700L, rmsThreshold = 1400.0)
+            // Золотая середина: слушаем 1.2 сек, порог 1200 (не пищим на каждый шорох)
+            val voiceDetected = voice.sniffVoiceActivity(durationMs = 1200L, rmsThreshold = 1200.0)
             mainHandler.post {
                 if (!running || screenOff) return@post
                 if (!voiceDetected) {
-                    loudHits = 0
-                    scheduleNextCheck(2200L)
+                    scheduleNextCheck(2000L) // Спим 2 секунды, чтобы не жрать батарею
                     return@post
                 }
-                loudHits++
-                if (loudHits < 2) {
-                    scheduleNextCheck(400L)
-                    return@post
-                }
-                loudHits = 0
+                // Если услышали голос, запускаем распознавание (звуки отключим в VoiceRecognitionManager)
                 voice.startListening()
             }
         }
@@ -115,12 +108,12 @@ class JarvisListeningService : Service() {
                     voice.startListening()
                 } else {
                     awaitingCommandAfterWake = false
-                    scheduleNextCheck(1200L)
+                    scheduleNextCheck(1500L)
                 }
             }
         )
         voice.beepEnabled = false
-        scheduleNextCheck(1200L)
+        scheduleNextCheck(1500L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -138,7 +131,7 @@ class JarvisListeningService : Service() {
 
         val text = rawText.removePrefix("__INTERRUPTED__").trim()
         if (text.isBlank()) {
-            scheduleNextCheck(1200L)
+            scheduleNextCheck(1500L)
             return
         }
 
@@ -152,7 +145,7 @@ class JarvisListeningService : Service() {
             if (command.isNotEmpty()) {
                 awaitingCommandAfterWake = false
                 JarvisCore.handleCommand(command)
-                scheduleNextCheck(1800L)
+                scheduleNextCheck(2000L)
             } else {
                 awaitingCommandAfterWake = true
                 awaitingSince = System.currentTimeMillis()
@@ -169,11 +162,11 @@ class JarvisListeningService : Service() {
         if (awaitingCommandAfterWake) {
             awaitingCommandAfterWake = false
             JarvisCore.handleCommand(text)
-            scheduleNextCheck(1800L)
+            scheduleNextCheck(2000L)
             return
         }
 
-        scheduleNextCheck(1200L)
+        scheduleNextCheck(1500L)
     }
 
     private fun startForegroundWithNotification() {
@@ -191,7 +184,7 @@ class JarvisListeningService : Service() {
 
         val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Джарвис в спящем режиме")
-            .setContentText("Ждёт слово «Джарвис»; молчит при видео и звонках")
+            .setContentText("Ждёт слово «Джарвис»; не издает лишних звуков")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
