@@ -57,6 +57,8 @@ dependencies {
     implementation(files("libs/sherpa-onnx.aar"))
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    
     implementation("org.json:json:20240303")
+
+    // VOSK - офлайн распознавание речи (вместо openwakeword)
+    implementation("com.alphacephei:vosk-android:0.3.47")
 }
