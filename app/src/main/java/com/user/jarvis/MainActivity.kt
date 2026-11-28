@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -45,10 +44,6 @@ class MainActivity : AppCompatActivity() {
     private var isListening = false
     private var backgroundModeOn = false
     private var attachedPhotoUri: Uri? = null
-
-    // Переменные для анимации сферы
-    private var isChatVisible = true
-    private var originalSphereTranslationY = 0f
 
     private val pickPhotoForChat =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -136,9 +131,17 @@ class MainActivity : AppCompatActivity() {
 
             settingsButton?.setOnClickListener { showSettingsBottomSheet() }
             
-            // Слушаем фокус поля ввода для анимации сферы
+            // СЛУШАЕМ ФОКУС ПОЛЯ ВВОДА ДЛЯ ЗАПУСКА ВЗРЫВА
             chatInput?.setOnFocusChangeListener { _, hasFocus ->
-                animateSphereForChat(hasFocus)
+                if (hasFocus) {
+                    // Поле ввода активно (клавиатура открыта) - взрываем сферу, показываем чат
+                    sphere?.setExploded(true)
+                    chatScrollView?.visibility = View.VISIBLE
+                } else {
+                    // Поле ввода неактивно (клавиатура закрыта) - собираем сферу, скрываем чат
+                    sphere?.setExploded(false)
+                    chatScrollView?.visibility = View.INVISIBLE
+                }
             }
 
             findViewById<Button>(R.id.attachPhotoButton)?.setOnClickListener { pickPhotoForChat.launch("image/*") }
@@ -157,9 +160,8 @@ class MainActivity : AppCompatActivity() {
             syncBackgroundButtonState()
             addTextMessageToChat("Системы онлайн, сэр. Можете говорить или писать сюда.", isUser = false)
             
-            // Изначально сфера в центре, чат скрыт (по твоему запросу)
+            // Изначально чат скрыт, сфера целая
             chatScrollView?.visibility = View.INVISIBLE
-            isChatVisible = false
 
         } catch (e: Exception) {
             CrashLogger.log("ОШИБКА В ONCREATE", e)
@@ -170,35 +172,6 @@ class MainActivity : AppCompatActivity() {
             }
             setContentView(errorView)
         }
-    }
-
-    // Анимация сферы
-    private fun animateSphereForChat(hasFocus: Boolean) {
-        val s = sphere ?: return
-        val targetTranslationY: Float
-        val targetScale: Float
-
-        if (hasFocus) {
-            // Поле ввода в фокусе (клавиатура открыта) - сфера уменьшается и уезжает вверх
-            targetTranslationY = -s.height * 0.6f // Поднимаем вверх
-            targetScale = 0.5f // Уменьшаем
-            chatScrollView?.visibility = View.VISIBLE
-            isChatVisible = true
-        } else {
-            // Поле ввода не в фокусе - сфера возвращается в центр и увеличивается
-            targetTranslationY = 0f // В центр
-            targetScale = 1f // Обычный размер
-            chatScrollView?.visibility = View.INVISIBLE
-            isChatVisible = false
-        }
-
-        s.animate()
-            .translationY(targetTranslationY)
-            .scaleX(targetScale)
-            .scaleY(targetScale)
-            .setDuration(400)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
     }
 
     override fun onResume() {
@@ -219,7 +192,6 @@ class MainActivity : AppCompatActivity() {
         backgroundModeOn = isListeningServiceRunning()
     }
 
-    // Выезжающая панель настроек
     private fun showSettingsBottomSheet() {
         syncBackgroundButtonState()
         val bottomSheetDialog = BottomSheetDialog(this)
@@ -233,7 +205,7 @@ class MainActivity : AppCompatActivity() {
 
         switchBackground.isChecked = backgroundModeOn
         switchRude.isChecked = Personality.rudeModeEnabled
-        seekVolume.progress = 100 // Можно привязать к реальной громкости TTS
+        seekVolume.progress = 100
 
         switchBackground.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked != backgroundModeOn) toggleBackgroundMode()
@@ -247,9 +219,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                // Здесь можно добавить регулировку громкости, если TTS поддерживает
-            }
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
