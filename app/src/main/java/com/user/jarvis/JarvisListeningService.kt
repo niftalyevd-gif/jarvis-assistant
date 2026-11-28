@@ -24,10 +24,11 @@ class JarvisListeningService : Service() {
 
     private val wakeWords = listOf("джарвис", "джарвиса", "jarvis", "джарвез", "джарв")
 
+    // Теперь это лямбда, а не анонимный объект Runnable
     private val watchRunnable = Runnable {
         if (!running) return@Runnable
         if (!voice.canSilentlySniff()) {
-            mainHandler.postDelayed(this, 2000L)
+            mainHandler.postDelayed(watchRunnable, 2000L)
             return@Runnable
         }
         sniffExecutor.execute {
