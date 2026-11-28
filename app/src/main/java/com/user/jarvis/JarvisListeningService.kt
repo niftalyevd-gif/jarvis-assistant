@@ -98,8 +98,6 @@ class JarvisListeningService : Service() {
             voskModel = Model(actualModelDir.absolutePath)
             val recognizer = Recognizer(voskModel, 16000.0f)
             voskService = SpeechService(recognizer, 16000.0f)
-            
-            // ДОБАВЛЕН ВТОРОЙ АРГУМЕНТ 16000
             voskService?.startListening(object : RecognitionListener {
                 override fun onPartialResult(hypothesis: String?) {
                     if (hypothesis != null) {
@@ -132,18 +130,56 @@ class JarvisListeningService : Service() {
         if (!running) return
         // Останавливаем Vosk, чтобы не было эха, и запускаем Google для команды
         voskService?.stop()
+        voskService?.shutdown()
+        voskService = null
         JarvisCore.speakQuick("Да, сэр?")
         mainHandler.postDelayed({
             voice.startListening()
         }, 500L)
     }
 
+    // ПОЛНОСТЬЮ ПЕРЕСОЗДАЕМ VOSK
     private fun restartVosk() {
         if (!running) return
         mainHandler.postDelayed({
-            // ПЕРЕЗАПУСКАЕМ С ТЕМ ЖЕ АРГУМЕНТОМ 16000
-            voskService?.startListening(null, 16000)
-        }, 1000L)
+            try {
+                val modelDir = File(filesDir, "vosk-model")
+                val actualModelDir = if (File(modelDir, "vosk-model-small-ru-0.22").exists()) {
+                    File(modelDir, "vosk-model-small-ru-0.22")
+                } else modelDir
+                
+                voskService?.stop()
+                voskService?.shutdown()
+                
+                val recognizer = Recognizer(voskModel, 16000.0f)
+                voskService = SpeechService(recognizer, 16000.0f)
+                voskService?.startListening(object : RecognitionListener {
+                    override fun onPartialResult(hypothesis: String?) {
+                        if (hypothesis != null) {
+                            val lower = hypothesis.lowercase()
+                            if (wakeWords.any { lower.contains(it) }) {
+                                onWakeWordDetected()
+                            }
+                        }
+                    }
+
+                    override fun onResult(hypothesis: String?) {
+                        if (hypothesis != null) {
+                            val lower = hypothesis.lowercase()
+                            if (wakeWords.any { lower.contains(it) }) {
+                                onWakeWordDetected()
+                            }
+                        }
+                    }
+
+                    override fun onFinalResult(hypothesis: String?) {}
+                    override fun onError(exception: Exception?) {}
+                    override fun onTimeout() {}
+                }, 16000)
+            } catch (e: Exception) {
+                CrashLogger.log("ОШИБКА ПЕРЕЗАПУСКА VOSK", e)
+            }
+        }, 1500L)
     }
 
     private fun onHeard(rawText: String) {
