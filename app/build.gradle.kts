@@ -37,18 +37,9 @@ android {
     buildFeatures {
         viewBinding = true
     }
-
-    // ПРАВИЛЬНЫЙ СИНТАКСИС ДЛЯ GRADLE 9.9.2
-    packaging {
-        jniLibs {
-            pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
-            pickFirsts.add("lib/armeabi-v7a/libonnxruntime.so")
-        }
-    }
 }
 
 dependencies {
-    // === ТВОИ ОРИГИНАЛЬНЫЕ ЗАВИСИМОСТИ ===
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
