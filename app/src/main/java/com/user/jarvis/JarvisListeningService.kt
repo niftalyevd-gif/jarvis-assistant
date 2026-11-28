@@ -24,12 +24,12 @@ class JarvisListeningService : Service() {
 
     private val wakeWords = listOf("джарвис", "джарвиса", "jarvis", "джарвез", "джарв")
 
-    // Теперь это лямбда, а не анонимный объект Runnable
-    private val watchRunnable = Runnable {
-        if (!running) return@Runnable
+    // Теперь это функция, а не лямбда
+    private fun checkVoiceAndScheduleNext() {
+        if (!running) return
         if (!voice.canSilentlySniff()) {
-            mainHandler.postDelayed(watchRunnable, 2000L)
-            return@Runnable
+            mainHandler.postDelayed({ checkVoiceAndScheduleNext() }, 2000L)
+            return
         }
         sniffExecutor.execute {
             if (!running) return@execute
@@ -38,7 +38,7 @@ class JarvisListeningService : Service() {
             mainHandler.post {
                 if (!running) return@post
                 if (!voiceDetected) {
-                    mainHandler.postDelayed(watchRunnable, 1500L)
+                    mainHandler.postDelayed({ checkVoiceAndScheduleNext() }, 1500L)
                 } else {
                     voice.startListening()
                 }
@@ -56,18 +56,18 @@ class JarvisListeningService : Service() {
             context = this,
             onResult = { heard -> onHeard(heard) },
             onError = {
-                mainHandler.postDelayed(watchRunnable, 1500L)
+                mainHandler.postDelayed({ checkVoiceAndScheduleNext() }, 1500L)
             }
         )
         voice.beepEnabled = false
-        mainHandler.postDelayed(watchRunnable, 1000L)
+        mainHandler.postDelayed({ checkVoiceAndScheduleNext() }, 1000L)
     }
 
     private fun onHeard(rawText: String) {
         if (!running) return
         val text = rawText.removePrefix("__INTERRUPTED__").trim()
         if (text.isBlank()) {
-            mainHandler.postDelayed(watchRunnable, 1000L)
+            mainHandler.postDelayed({ checkVoiceAndScheduleNext() }, 1000L)
             return
         }
         val lower = text.lowercase()
@@ -83,7 +83,7 @@ class JarvisListeningService : Service() {
         } else {
             JarvisCore.handleCommand(text)
         }
-        mainHandler.postDelayed(watchRunnable, 2000L)
+        mainHandler.postDelayed({ checkVoiceAndScheduleNext() }, 2000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
