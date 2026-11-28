@@ -63,6 +63,6 @@ dependencies {
     implementation("org.json:json:20240303")
 
     // === ДОБАВЛЕНО ДЛЯ WAKE WORD ===
-    implementation("xyz.rementia:openwakeword:0.1.5")
+    implementation("xyz.rementia:openwakeword:0.1.3")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
