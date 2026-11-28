@@ -26,11 +26,31 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Фоновый режим"
+            android:text="Фоновый режим (Служба)"
             android:textColor="#FFFFFF"
             android:textSize="16sp"/>
         <Switch
             android:id="@+id/switchBackground"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+    </LinearLayout>
+
+    <!-- НОВЫЙ ПЕРЕКЛЮЧАТЕЛЬ: Разрешение на прослушивание -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingVertical="8dp">
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Слушать слово «Джарвис» (как Siri)"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"/>
+        <Switch
+            android:id="@+id/switchWakeWord"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>
     </LinearLayout>
@@ -53,20 +73,6 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>
     </LinearLayout>
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Громкость голоса"
-        android:textColor="#FFFFFF"
-        android:textSize="16sp"
-        android:layout_marginTop="16dp"/>
-    <SeekBar
-        android:id="@+id/seekVolume"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:max="100"
-        android:progress="100"/>
 
     <Button
         android:id="@+id/btnCloseSheet"
