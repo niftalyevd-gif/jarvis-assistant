@@ -3,6 +3,7 @@ package com.user.jarvis
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -76,7 +77,6 @@ object JarvisCore {
 
         updateStatus("Джарвис готов")
 
-        // Мы всё равно оставляем инициализацию, вдруг модель пригодится для чего-то другого
         val targetFile = ModelFileManager.modelFile(appContext)
         val hasAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
@@ -184,9 +184,20 @@ object JarvisCore {
                 } else if (GameRouter.isGameTurn(trimmed)) {
                     val baseReply = OfflineDialogEngine.generateReply(trimmed)
                     replyAndSpeak(combineInterrupt(interrupted, baseReply))
+                } else if (lower.contains("погода") || lower.contains("температура")) {
+                    updateStatus("Смотрю погоду...")
+                    scope.launch {
+                        val weatherReply = askWeather(appContextRef!!)
+                        replyAndSpeak(weatherReply)
+                    }
+                } else if (lower.startsWith("что такое") || lower.startsWith("кто такой")) {
+                    val query = trimmed.replace(Regex("(?i)^(что такое|кто такой)\\s+"), "").trim()
+                    updateStatus("Ищу в Википедии...")
+                    scope.launch {
+                        val wikiReply = askWikipedia(query)
+                        replyAndSpeak(wikiReply)
+                    }
                 } else {
-                    // ВОТ ГЛАВНОЕ ИЗМЕНЕНИЕ: Мы больше не вызываем llm?.reply()
-                    // Он сразу идет в наш прокачанный офлайн-движок.
                     updateStatus("Думаю...")
                     scope.launch {
                         val baseReply = OfflineDialogEngine.generateReply(trimmed)
@@ -194,6 +205,49 @@ object JarvisCore {
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun askWeather(context: Context): String = withContext(Dispatchers.IO) {
+        try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) 
+                ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            
+            if (loc == null) return@withContext "Не могу определить координаты. Включи геолокацию."
+            
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
+            val request = Request.Builder().url(url).get().build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string() ?: return@withContext "Не могу получить погоду."
+                val json = org.json.JSONObject(body)
+                val current = json.getJSONObject("current_weather")
+                val temp = current.getDouble("temperature")
+                val wind = current.getDouble("windspeed")
+                "Сейчас $temp°C, ветер $wind км/ч."
+            }
+        } catch (e: Exception) {
+            "Ошибка погоды: ${e.message}"
+        }
+    }
+
+    private suspend fun askWikipedia(query: String): String = withContext(Dispatchers.IO) {
+        try {
+            val encodedQuery = URLEncoder.encode(query, "UTF-8")
+            val url = "https://ru.wikipedia.org/api/rest_v1/page/summary/$encodedQuery"
+            val request = Request.Builder().url(url).header("User-Agent", "JarvisApp/1.0").get().build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext "Не нашёл информацию по запросу «$query»."
+                val body = response.body?.string() ?: return@withContext "Пустой ответ."
+                val json = org.json.JSONObject(body)
+                val extract = json.optString("extract", "")
+                if (extract.isBlank()) return@withContext "В Википедии нет статьи «$query»."
+                
+                val sentences = extract.split(Regex("(?<=[.!?])\\s+"))
+                sentences.take(2).joinToString(" ")
+            }
+        } catch (e: Exception) {
+            "Ошибка поиска: ${e.message}"
         }
     }
 
