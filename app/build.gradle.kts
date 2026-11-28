@@ -38,18 +38,17 @@ android {
         viewBinding = true
     }
 
-    // ИСПРАВЛЕННЫЙ БЛОК: используем exclude, чтобы убрать дубликат из Sherpa
+    // ИСПОЛЬЗУЕМ pickFirsts (официальный метод для конфликтов .so)
     packagingOptions {
         jniLibs {
-            excludes += "lib/arm64-v8a/libonnxruntime.so"
-            // Если ошибка повторится для arm64, раскомментируй строку ниже:
-            // excludes += "lib/armeabi-v7a/libonnxruntime.so"
+            pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
+            pickFirsts.add("lib/armeabi-v7a/libonnxruntime.so")
         }
     }
 }
 
 dependencies {
-    // === ТВОИ ОРИГИНАЛЬНЫЕ ЗАВИСИМОСТИ (ВОЗВРАЩЕНЫ) ===
+    // === ТВОИ ОРИГИНАЛЬНЫЕ ЗАВИСИМОСТИ ===
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
