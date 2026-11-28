@@ -16,21 +16,24 @@ jobs:
           mkdir -p app/libs
           curl -fL --retry 3 -o app/libs/sherpa-onnx.aar https://huggingface.co/csukuangfj/sherpa-onnx-libs/resolve/main/android/aar/sherpa-onnx-1.12.14.aar
 
-      # НОВЫЙ ШАГ: Удаляем libonnxruntime.so из Sherpa, чтобы не было конфликта с openWakeWord
+      # ЖЕСТКИЙ ФИКС: удаляем старый AAR и создаем новый без onnxruntime
       - name: Fix ONNX conflict in Sherpa AAR
         run: |
           cd app/libs
           mkdir -p temp_aar
           unzip -q sherpa-onnx.aar -d temp_aar
-          # Удаляем файл из всех возможных архитектур
+          # Удаляем файл из всех архитектур
           rm -f temp_aar/jni/arm64-v8a/libonnxruntime.so
           rm -f temp_aar/jni/armeabi-v7a/libonnxruntime.so
           rm -f temp_aar/jni/x86/libonnxruntime.so
           rm -f temp_aar/jni/x86_64/libonnxruntime.so
-          # Запаковываем обратно
+          # Пакуем в НОВЫЙ файл
           cd temp_aar
-          zip -r ../sherpa-onnx.aar *
+          zip -r -q ../sherpa-onnx-fixed.aar *
           cd ..
+          # УДАЛЯЕМ старый и переименовываем новый
+          rm -f sherpa-onnx.aar
+          mv sherpa-onnx-fixed.aar sherpa-onnx.aar
           rm -rf temp_aar
 
       - name: Set up JDK 17
