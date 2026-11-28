@@ -11,20 +11,39 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import com.rementia.openwakeword.lib.WakeWordEngine
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 
 class JarvisListeningService : Service() {
 
     private lateinit var voice: VoiceRecognitionManager
-    private var wakeWordEngine: WakeWordEngine? = null
-    private val serviceScope = CoroutineScope(Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val sniffExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var running = false
+
+    private val wakeWords = listOf("джарвис", "джарвиса", "jarvis", "джарвез", "джарв")
+
+    private val watchRunnable = Runnable {
+        if (!running) return@Runnable
+        if (!voice.canSilentlySniff()) {
+            mainHandler.postDelayed(this, 2000L)
+            return@Runnable
+        }
+        sniffExecutor.execute {
+            if (!running) return@execute
+            // Очень низкий порог, чтобы слышать даже тихий голос
+            val voiceDetected = voice.sniffVoiceActivity(durationMs = 1500L, rmsThreshold = 100.0)
+            mainHandler.post {
+                if (!running) return@post
+                if (!voiceDetected) {
+                    mainHandler.postDelayed(watchRunnable, 1500L)
+                } else {
+                    voice.startListening()
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -32,47 +51,38 @@ class JarvisListeningService : Service() {
         JarvisCore.init(applicationContext)
         startForegroundWithNotification()
 
-        // ПОЛНОЕ ИМЯ КЛАССА, без импорта WakeWordModel
-        val models = listOf(
-            com.rementia.openwakeword.lib.WakeWordModel("Jarvis", "jarvis.onnx", threshold = 0.1f)
-        )
-        wakeWordEngine = WakeWordEngine(
-            context = this,
-            models = models
-        )
-
         voice = VoiceRecognitionManager(
             context = this,
             onResult = { heard -> onHeard(heard) },
-            onError = { }
+            onError = {
+                mainHandler.postDelayed(watchRunnable, 1500L)
+            }
         )
         voice.beepEnabled = false
-
-        serviceScope.launch {
-            wakeWordEngine?.detections?.collect { detection ->
-                mainHandler.post {
-                    if (running && !voice.isInPhoneCall() && !voice.isMediaPlaying()) {
-                        wakeWordEngine?.stop()
-                        voice.startListening()
-                    }
-                }
-            }
-        }
-
-        wakeWordEngine?.start()
+        mainHandler.postDelayed(watchRunnable, 1000L)
     }
 
     private fun onHeard(rawText: String) {
         if (!running) return
         val text = rawText.removePrefix("__INTERRUPTED__").trim()
         if (text.isBlank()) {
-            wakeWordEngine?.start()
+            mainHandler.postDelayed(watchRunnable, 1000L)
             return
         }
-        JarvisCore.handleCommand(text)
-        mainHandler.postDelayed({
-            if (running) wakeWordEngine?.start()
-        }, 1000L)
+        val lower = text.lowercase()
+        val wake = wakeWords.firstOrNull { lower.contains(it) }
+        if (wake != null) {
+            val command = lower.substringAfter(wake).trim().trimStart(',', '.', '!', '?').trim()
+            if (command.isNotEmpty()) {
+                JarvisCore.handleCommand(command)
+            } else {
+                JarvisCore.speakQuick("Да, сэр?")
+                mainHandler.postDelayed({ voice.startListening() }, 1800L)
+            }
+        } else {
+            JarvisCore.handleCommand(text)
+        }
+        mainHandler.postDelayed(watchRunnable, 2000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -98,7 +108,7 @@ class JarvisListeningService : Service() {
     override fun onDestroy() {
         running = false
         mainHandler.removeCallbacksAndMessages(null)
-        wakeWordEngine?.release()
+        sniffExecutor.shutdownNow()
         if (::voice.isInitialized) voice.destroy()
         super.onDestroy()
     }
