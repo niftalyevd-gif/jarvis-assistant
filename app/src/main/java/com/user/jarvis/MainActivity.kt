@@ -6,12 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -44,6 +46,9 @@ class MainActivity : AppCompatActivity() {
     private var isListening = false
     private var backgroundModeOn = false
     private var attachedPhotoUri: Uri? = null
+    
+    // Переменная для отслеживания состояния клавиатуры
+    private var isKeyboardVisible = false
 
     private val pickPhotoForChat =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -131,18 +136,8 @@ class MainActivity : AppCompatActivity() {
 
             settingsButton?.setOnClickListener { showSettingsBottomSheet() }
             
-            // СЛУШАЕМ ФОКУС ПОЛЯ ВВОДА ДЛЯ ЗАПУСКА ВЗРЫВА
-            chatInput?.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) {
-                    // Поле ввода активно (клавиатура открыта) - взрываем сферу, показываем чат
-                    sphere?.setExploded(true)
-                    chatScrollView?.visibility = View.VISIBLE
-                } else {
-                    // Поле ввода неактивно (клавиатура закрыта) - собираем сферу, скрываем чат
-                    sphere?.setExploded(false)
-                    chatScrollView?.visibility = View.INVISIBLE
-                }
-            }
+            // НАДЕЖНЫЙ СПОСОБ ОТСЛЕЖИВАНИЯ КЛАВИАТУРЫ
+            setupKeyboardListener()
 
             findViewById<Button>(R.id.attachPhotoButton)?.setOnClickListener { pickPhotoForChat.launch("image/*") }
             findViewById<TextView>(R.id.removePhotoBtn)?.setOnClickListener {
@@ -172,6 +167,35 @@ class MainActivity : AppCompatActivity() {
             }
             setContentView(errorView)
         }
+    }
+
+    // Слушатель, который точно определяет, открыта клавиатура или нет
+    private fun setupKeyboardListener() {
+        val rootView = findViewById<View>(android.R.id.content)
+        rootView.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                val r = Rect()
+                rootView.getWindowVisibleDisplayFrame(r)
+                val screenHeight = rootView.rootView.height
+                val keypadHeight = screenHeight - r.bottom
+
+                // Если клавиатура занимает больше 15% экрана, значит она открыта
+                val isVisibleNow = keypadHeight > screenHeight * 0.15
+
+                if (isVisibleNow != isKeyboardVisible) {
+                    isKeyboardVisible = isVisibleNow
+                    if (isKeyboardVisible) {
+                        // Клавиатура открылась - взрываем сферу, показываем чат
+                        sphere?.setExploded(true)
+                        chatScrollView?.visibility = View.VISIBLE
+                    } else {
+                        // Клавиатура закрылась - собираем сферу, скрываем чат
+                        sphere?.setExploded(false)
+                        chatScrollView?.visibility = View.INVISIBLE
+                    }
+                }
+            }
+        })
     }
 
     override fun onResume() {
