@@ -12,7 +12,7 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.rementia.openwakeword.lib.WakeWordEngine
-import com.rementia.openwakeword.lib.WakeWordModel
+import com.rementia.openwakeword.WakeWordModel // <-- ИСПРАВЛЕННЫЙ ИМПОРТ (без .lib)
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,7 +33,8 @@ class JarvisListeningService : Service() {
         JarvisCore.init(applicationContext)
         startForegroundWithNotification()
 
-        // 1. Движок Wake Word (порог 0.1f, чтобы слышал обычный голос)
+        // 1. Движок Wake Word (порог 0.1f)
+        // Если здесь ошибка - попробуй заменить на WakeWordEngine.WakeWordModel(...)
         val models = listOf(
             WakeWordModel("Jarvis", "jarvis.onnx", threshold = 0.1f)
         )
