@@ -55,7 +55,6 @@ class VoiceRecognitionManager(
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-        // Пытаемся отключить системные звуки через интент
         putExtra("android.speech.extra.DICTATION_MODE", true)
     }
 
@@ -144,7 +143,8 @@ class VoiceRecognitionManager(
     }
 
     @SuppressLint("MissingPermission")
-    fun sniffVoiceActivity(durationMs: Long = 1000L, rmsThreshold: Double = 1200.0): Boolean {
+    // СНИЗИЛИ ПОРОГ ДО 300.0, увеличили время до 1500мс
+    fun sniffVoiceActivity(durationMs: Long = 1500L, rmsThreshold: Double = 300.0): Boolean {
         if (sniffing || !canSilentlySniff()) return false
         sniffing = true
 
@@ -175,6 +175,8 @@ class VoiceRecognitionManager(
                 val buffer = ShortArray(minBuf / 2)
                 val endTime = System.currentTimeMillis() + durationMs
                 var maxRms = 0.0
+                var minRms = Double.MAX_VALUE
+                
                 while (System.currentTimeMillis() < endTime) {
                     if (!canSilentlySniff()) break
                     val read = recorder.read(buffer, 0, buffer.size)
@@ -186,9 +188,14 @@ class VoiceRecognitionManager(
                         }
                         val rms = sqrt(sumSq / read)
                         if (rms > maxRms) maxRms = rms
+                        if (rms < minRms) minRms = rms
                     }
                 }
-                maxRms >= rmsThreshold
+                
+                // Проверяем не только громкость, но и разницу (динамику) звука
+                // Если разница между максимумом и минимумом большая - это голос, а не гул
+                val dynamicRange = maxRms - minRms
+                maxRms >= rmsThreshold && dynamicRange > 150.0
             }
         } catch (_: Exception) {
             false
@@ -216,7 +223,6 @@ class VoiceRecognitionManager(
         }
         recognizer = null
         listening = false
-        // Возвращаем звуки на место, если мы их глушили
         restoreSystemVolume()
     }
 
@@ -234,7 +240,6 @@ class VoiceRecognitionManager(
             return
         }
         try {
-            // ЖЕСТКО ГЛУШИМ СИСТЕМНЫЕ ЗВУКИ ПЕРЕД СТАРТОМ
             silenceSystemSounds()
             
             val r = SpeechRecognizer.createSpeechRecognizer(appContext)
@@ -243,7 +248,6 @@ class VoiceRecognitionManager(
             wasInterrupted = false
             r.startListening(recognizerIntent)
             
-            // Возвращаем звук через 1 секунду (когда распознавание уже началось)
             handler.postDelayed({ restoreSystemVolume() }, 1000L)
         } catch (_: Exception) {
             restoreSystemVolume()
@@ -252,7 +256,6 @@ class VoiceRecognitionManager(
         }
     }
 
-    // Блокируем звук клавиатуры и системные звуки
     private fun silenceSystemSounds() {
         try {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
@@ -261,7 +264,6 @@ class VoiceRecognitionManager(
         } catch (_: Exception) {}
     }
 
-    // Возвращаем звук обратно
     private fun restoreSystemVolume() {
         try {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
