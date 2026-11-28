@@ -38,10 +38,12 @@ android {
         viewBinding = true
     }
 
-    // Добавлено для решения конфликта ONNX Runtime между Sherpa и openWakeWord
-    packaging {
+    // ИСПРАВЛЕННЫЙ БЛОК: используем exclude, чтобы убрать дубликат из Sherpa
+    packagingOptions {
         jniLibs {
-            pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
+            excludes += "lib/arm64-v8a/libonnxruntime.so"
+            // Если ошибка повторится для arm64, раскомментируй строку ниже:
+            // excludes += "lib/armeabi-v7a/libonnxruntime.so"
         }
     }
 }
@@ -59,10 +61,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     
-    // JSON библиотека (нужна для работы с сетью в ImageEditorManager и OfflineDialogEngine)
     implementation("org.json:json:20240303")
 
-    // === ДОБАВЛЕНО ДЛЯ WAKE WORD (СЛУШАТЬ СЛОВО "ДЖАРВИС") ===
+    // === ДОБАВЛЕНО ДЛЯ WAKE WORD ===
     implementation("xyz.rementia:openwakeword:0.1.5")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
