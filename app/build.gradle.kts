@@ -60,4 +60,8 @@ dependencies {
     
     // Корутины (для асинхронной работы)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    
+    // НОВОЕ: Библиотека для Wake Word (как у Siri)
+    implementation("xyz.rementia:openwakeword:0.1.5")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
