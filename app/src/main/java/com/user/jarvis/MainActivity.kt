@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
@@ -46,9 +47,11 @@ class MainActivity : AppCompatActivity() {
     private var isListening = false
     private var backgroundModeOn = false
     private var attachedPhotoUri: Uri? = null
-    
-    // Переменная для отслеживания состояния клавиатуры
     private var isKeyboardVisible = false
+
+    // Настройки для "как Siri"
+    private lateinit var prefs: SharedPreferences
+    private var wakeWordEnabled = false
 
     private val pickPhotoForChat =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -61,6 +64,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLogger.init(applicationContext)
+        prefs = getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        wakeWordEnabled = prefs.getBoolean("wake_word_enabled", false)
 
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             CrashLogger.log("КРИТИЧЕСКИЙ ВЫЛЕТ. Поток: ${thread.name}", error)
@@ -136,7 +141,6 @@ class MainActivity : AppCompatActivity() {
 
             settingsButton?.setOnClickListener { showSettingsBottomSheet() }
             
-            // НАДЕЖНЫЙ СПОСОБ ОТСЛЕЖИВАНИЯ КЛАВИАТУРЫ
             setupKeyboardListener()
 
             findViewById<Button>(R.id.attachPhotoButton)?.setOnClickListener { pickPhotoForChat.launch("image/*") }
@@ -155,7 +159,6 @@ class MainActivity : AppCompatActivity() {
             syncBackgroundButtonState()
             addTextMessageToChat("Системы онлайн, сэр. Можете говорить или писать сюда.", isUser = false)
             
-            // Изначально чат скрыт, сфера целая
             chatScrollView?.visibility = View.INVISIBLE
 
         } catch (e: Exception) {
@@ -169,7 +172,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Слушатель, который точно определяет, открыта клавиатура или нет
     private fun setupKeyboardListener() {
         val rootView = findViewById<View>(android.R.id.content)
         rootView.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
@@ -179,17 +181,14 @@ class MainActivity : AppCompatActivity() {
                 val screenHeight = rootView.rootView.height
                 val keypadHeight = screenHeight - r.bottom
 
-                // Если клавиатура занимает больше 15% экрана, значит она открыта
                 val isVisibleNow = keypadHeight > screenHeight * 0.15
 
                 if (isVisibleNow != isKeyboardVisible) {
                     isKeyboardVisible = isVisibleNow
                     if (isKeyboardVisible) {
-                        // Клавиатура открылась - взрываем сферу, показываем чат
                         sphere?.setExploded(true)
                         chatScrollView?.visibility = View.VISIBLE
                     } else {
-                        // Клавиатура закрылась - собираем сферу, скрываем чат
                         sphere?.setExploded(false)
                         chatScrollView?.visibility = View.INVISIBLE
                     }
@@ -223,16 +222,36 @@ class MainActivity : AppCompatActivity() {
         bottomSheetDialog.setContentView(sheetView)
 
         val switchBackground = sheetView.findViewById<Switch>(R.id.switchBackground)
+        val switchWakeWord = sheetView.findViewById<Switch>(R.id.switchWakeWord)
         val switchRude = sheetView.findViewById<Switch>(R.id.switchRude)
-        val seekVolume = sheetView.findViewById<SeekBar>(R.id.seekVolume)
         val btnClose = sheetView.findViewById<Button>(R.id.btnCloseSheet)
 
         switchBackground.isChecked = backgroundModeOn
+        switchWakeWord.isChecked = wakeWordEnabled
         switchRude.isChecked = Personality.rudeModeEnabled
-        seekVolume.progress = 100
 
         switchBackground.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked != backgroundModeOn) toggleBackgroundMode()
+        }
+
+        // ЛОГИКА ДЛЯ РАЗРЕШЕНИЯ (КАК У SIRI)
+        switchWakeWord.setOnCheckedChangeListener { _, isChecked ->
+            wakeWordEnabled = isChecked
+            prefs.edit().putBoolean("wake_word_enabled", isChecked).apply()
+            
+            if (isChecked) {
+                // Если включили, запускаем службу и просим разрешение на микрофон
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                } else {
+                    if (!backgroundModeOn) toggleBackgroundMode()
+                }
+                addTextMessageToChat("Разрешение получено. Теперь я слушаю слово «Джарвис» в фоне.", isUser = false)
+            } else {
+                // Если выключили, убиваем службу
+                if (backgroundModeOn) toggleBackgroundMode()
+                addTextMessageToChat("Постоянное прослушивание отключено.", isUser = false)
+            }
         }
 
         switchRude.setOnCheckedChangeListener { _, isChecked ->
@@ -241,12 +260,6 @@ class MainActivity : AppCompatActivity() {
             addTextMessageToChat(msg, isUser = false)
             JarvisCore.speakQuick(msg)
         }
-
-        seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-        })
 
         btnClose.setOnClickListener { bottomSheetDialog.dismiss() }
         bottomSheetDialog.show()
