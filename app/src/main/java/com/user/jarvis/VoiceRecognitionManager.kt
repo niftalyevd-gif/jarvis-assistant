@@ -55,6 +55,8 @@ class VoiceRecognitionManager(
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+        // Пытаемся отключить системные звуки через интент
+        putExtra("android.speech.extra.DICTATION_MODE", true)
     }
 
     private val listener = object : RecognitionListener {
@@ -142,7 +144,7 @@ class VoiceRecognitionManager(
     }
 
     @SuppressLint("MissingPermission")
-    fun sniffVoiceActivity(durationMs: Long = 1000L, rmsThreshold: Double = 1400.0): Boolean {
+    fun sniffVoiceActivity(durationMs: Long = 1000L, rmsThreshold: Double = 1200.0): Boolean {
         if (sniffing || !canSilentlySniff()) return false
         sniffing = true
 
@@ -214,6 +216,8 @@ class VoiceRecognitionManager(
         }
         recognizer = null
         listening = false
+        // Возвращаем звуки на место, если мы их глушили
+        restoreSystemVolume()
     }
 
     @SuppressLint("MissingPermission")
@@ -230,27 +234,40 @@ class VoiceRecognitionManager(
             return
         }
         try {
-            muteRecognizerBeep(true)
+            // ЖЕСТКО ГЛУШИМ СИСТЕМНЫЕ ЗВУКИ ПЕРЕД СТАРТОМ
+            silenceSystemSounds()
+            
             val r = SpeechRecognizer.createSpeechRecognizer(appContext)
             r.setRecognitionListener(listener)
             recognizer = r
             wasInterrupted = false
             r.startListening(recognizerIntent)
-            handler.postDelayed({ muteRecognizerBeep(false) }, 700L)
+            
+            // Возвращаем звук через 1 секунду (когда распознавание уже началось)
+            handler.postDelayed({ restoreSystemVolume() }, 1000L)
         } catch (_: Exception) {
-            muteRecognizerBeep(false)
+            restoreSystemVolume()
             releaseRecognizer()
             onError()
         }
     }
 
-    private fun muteRecognizerBeep(mute: Boolean) {
+    // Блокируем звук клавиатуры и системные звуки
+    private fun silenceSystemSounds() {
         try {
-            val direction = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
-            audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, direction, 0)
-            audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, direction, 0)
-        } catch (_: Exception) {
-        }
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+            audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+            audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+        } catch (_: Exception) {}
+    }
+
+    // Возвращаем звук обратно
+    private fun restoreSystemVolume() {
+        try {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+            audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+        } catch (_: Exception) {}
     }
 
     fun cancel() {
