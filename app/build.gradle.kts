@@ -38,8 +38,8 @@ android {
         viewBinding = true
     }
 
-    // ИСПОЛЬЗУЕМ pickFirsts (официальный метод для конфликтов .so)
-    packagingOptions {
+    // ПРАВИЛЬНЫЙ СИНТАКСИС ДЛЯ GRADLE 9.9.2
+    packaging {
         jniLibs {
             pickFirsts.add("lib/arm64-v8a/libonnxruntime.so")
             pickFirsts.add("lib/armeabi-v7a/libonnxruntime.so")
@@ -64,4 +64,5 @@ dependencies {
 
     // === ДОБАВЛЕНО ДЛЯ WAKE WORD ===
     implementation("xyz.rementia:openwakeword:0.1.5")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 }
