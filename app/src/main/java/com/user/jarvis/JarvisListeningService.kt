@@ -11,185 +11,291 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 
+/**
+ * Тихое фоновое прослушивание.
+ *
+ * Режим WAKE: Vosk с ограниченным словарём (только «Джарвис» + [unk]) — тихо, без писка,
+ * почти не грузит процессор, шум и чужая речь не срабатывают.
+ * Режим COMMAND: после слова «Джарвис» команду слушает тот же Vosk (без Google-распознавателя,
+ * поэтому нет системного писка микрофона).
+ */
 class JarvisListeningService : Service() {
 
-    private lateinit var voice: VoiceRecognitionManager
+    private enum class Mode { WAKE, COMMAND, IDLE }
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var running = false
-    private var voskModel: Model? = null
-    private var voskService: SpeechService? = null
 
-    private val wakeWords = listOf("джарвис", "джарвиса", "jarvis", "джарвез", "джарв")
+    private var model: Model? = null
+    private var speech: SpeechService? = null
+    private var recognizer: Recognizer? = null
+    private var mode = Mode.IDLE
+
+    // Номер текущей сессии прослушивания. Старые события из остановленной сессии игнорируются.
+    private var session = 0
+
+    companion object {
+        private const val MODEL_NAME = "vosk-model-small-ru-0.22"
+        private const val MODEL_URL = "https://alphacephei.com/vosk/models/$MODEL_NAME.zip"
+        private const val SAMPLE_RATE = 16000.0f
+
+        // Насколько модель должна быть уверена, что услышала именно «Джарвис» (0..1).
+        // Если реагирует на посторонние звуки — увеличь (0.7, 0.8). Если не слышит тебя — уменьши (0.4).
+        private const val MIN_CONF = 0.6
+
+        // Сколько секунд ждём команду после «Да, сэр?»
+        private const val COMMAND_TIMEOUT_MS = 10000
+
+        private val WAKE_WORDS = listOf(
+            "джарвис", "джарвес", "джарвез", "джервис", "жарвис", "джарвиз"
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
         running = true
+        CrashLogger.init(applicationContext)
+
+        try {
+            startForegroundWithNotification()
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА ЗАПУСКА ФОНОВОГО СЕРВИСА (нет разрешения на микрофон?)", e)
+            running = false
+            stopSelf()
+            return
+        }
+
         JarvisCore.init(applicationContext)
-        startForegroundWithNotification()
 
-        voice = VoiceRecognitionManager(
-            context = this,
-            onResult = { heard -> onHeard(heard) },
-            onError = { restartVosk() }
-        )
-        voice.beepEnabled = false
-
-        // Запускаем проверку/скачивание модели Vosk
-        downloadExecutor.execute {
-            val modelDir = File(filesDir, "vosk-model")
-            if (!modelDir.exists() || modelDir.listFiles().isNullOrEmpty()) {
-                downloadAndUnzipModel(modelDir)
+        worker.execute {
+            try {
+                var dir = findModelDir()
+                if (dir == null) {
+                    JarvisCore.speakQuick("Скачиваю модель распознавания речи, нужен интернет.")
+                    downloadModel()
+                    dir = findModelDir()
+                }
+                if (dir == null) {
+                    JarvisCore.speakQuick("Не смог скачать модель распознавания. Проверь интернет и перезапусти фоновый режим.")
+                    return@execute
+                }
+                val loaded = Model(dir.absolutePath)
+                mainHandler.post {
+                    if (running) {
+                        model = loaded
+                        startMode(Mode.WAKE)
+                    } else {
+                        loaded.close()
+                    }
+                }
+            } catch (e: Throwable) {
+                CrashLogger.log("ОШИБКА ЗАГРУЗКИ МОДЕЛИ VOSK", e)
             }
-            mainHandler.post { startVosk(modelDir) }
         }
     }
 
-    private fun downloadAndUnzipModel(targetDir: File) {
+    // ---------- Модель ----------
+
+    private fun isValidModel(dir: File): Boolean {
+        return dir.isDirectory && File(dir, "am").exists() && File(dir, "conf").exists()
+    }
+
+    private fun findModelDir(): File? {
+        val candidates = listOf(
+            File(filesDir, "vosk_ru"),
+            File(filesDir, "vosk-model/$MODEL_NAME"),
+            File(filesDir, "vosk-model")
+        )
+        return candidates.firstOrNull { isValidModel(it) }
+    }
+
+    private fun downloadModel() {
+        val zipFile = File(filesDir, "vosk.zip")
+        val tmp = File(filesDir, "vosk_tmp")
         try {
-            targetDir.mkdirs()
-            val zipFile = File(filesDir, "vosk.zip")
-            val url = URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip")
-            url.openStream().use { input ->
-                FileOutputStream(zipFile).use { output ->
-                    input.copyTo(output)
-                }
+            tmp.deleteRecursively()
+            tmp.mkdirs()
+
+            val conn = URL(MODEL_URL).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000
+            conn.readTimeout = 30000
+            conn.inputStream.use { input ->
+                FileOutputStream(zipFile).use { output -> input.copyTo(output) }
             }
-            ZipInputStream(zipFile.inputStream()).use { zis ->
+
+            val tmpPath = tmp.canonicalPath
+            ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
-                    val file = File(targetDir, entry.name)
+                    val out = File(tmp, entry.name)
+                    if (!out.canonicalPath.startsWith(tmpPath)) {
+                        throw SecurityException("Плохой путь в архиве: ${entry.name}")
+                    }
                     if (entry.isDirectory) {
-                        file.mkdirs()
+                        out.mkdirs()
                     } else {
-                        file.parentFile?.mkdirs()
-                        FileOutputStream(file).use { fos ->
-                            zis.copyTo(fos)
-                        }
+                        out.parentFile?.mkdirs()
+                        FileOutputStream(out).use { fos -> zis.copyTo(fos) }
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
             }
-            zipFile.delete()
-        } catch (e: Exception) {
+
+            val extracted = File(tmp, MODEL_NAME)
+            val target = File(filesDir, "vosk_ru")
+            target.deleteRecursively()
+            if (!extracted.renameTo(target)) {
+                throw IllegalStateException("Не удалось переместить модель")
+            }
+        } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА СКАЧИВАНИЯ VOSK", e)
+        } finally {
+            zipFile.delete()
+            tmp.deleteRecursively()
         }
     }
 
-    private fun startVosk(modelDir: File) {
+    // ---------- Прослушивание ----------
+
+    private fun stopSpeech() {
+        session++
         try {
-            val actualModelDir = if (File(modelDir, "vosk-model-small-ru-0.22").exists()) {
-                File(modelDir, "vosk-model-small-ru-0.22")
-            } else modelDir
-            
-            voskModel = Model(actualModelDir.absolutePath)
-            val recognizer = Recognizer(voskModel, 16000.0f)
-            voskService = SpeechService(recognizer, 16000.0f)
-            voskService?.startListening(object : RecognitionListener {
-                override fun onPartialResult(hypothesis: String?) {
-                    if (hypothesis != null) {
-                        val lower = hypothesis.lowercase()
-                        if (wakeWords.any { lower.contains(it) }) {
-                            onWakeWordDetected()
-                        }
-                    }
-                }
+            speech?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            speech?.shutdown()
+        } catch (_: Throwable) {
+        }
+        speech = null
+        try {
+            recognizer?.close()
+        } catch (_: Throwable) {
+        }
+        recognizer = null
+    }
+
+    private fun startMode(newMode: Mode) {
+        if (!running) return
+        val m = model ?: return
+        stopSpeech()
+        val id = ++session
+
+        try {
+            val rec = if (newMode == Mode.WAKE) {
+                val grammar = JSONArray(WAKE_WORDS + "[unk]").toString()
+                Recognizer(m, SAMPLE_RATE, grammar).also { it.setWords(true) }
+            } else {
+                Recognizer(m, SAMPLE_RATE)
+            }
+            recognizer = rec
+            val svc = SpeechService(rec, SAMPLE_RATE)
+            speech = svc
+            mode = newMode
+
+            val listener = object : RecognitionListener {
+                override fun onPartialResult(hypothesis: String?) {}
 
                 override fun onResult(hypothesis: String?) {
-                    if (hypothesis != null) {
-                        val lower = hypothesis.lowercase()
-                        if (wakeWords.any { lower.contains(it) }) {
-                            onWakeWordDetected()
-                        }
+                    if (id != session || !running) return
+                    if (newMode == Mode.WAKE) {
+                        if (isWakeWord(hypothesis)) onWakeWord()
+                    } else {
+                        val text = extractText(hypothesis)
+                        if (text.isNotBlank()) onCommand(text)
                     }
                 }
 
                 override fun onFinalResult(hypothesis: String?) {}
-                override fun onError(exception: Exception?) {}
-                override fun onTimeout() {}
-            }, 16000)
-        } catch (e: Exception) {
-            CrashLogger.log("ОШИБКА ЗАПУСКА VOSK", e)
-        }
-    }
 
-    private fun onWakeWordDetected() {
-        if (!running) return
-        // Останавливаем Vosk, чтобы не было эха, и запускаем Google для команды
-        voskService?.stop()
-        voskService?.shutdown()
-        voskService = null
-        JarvisCore.speakQuick("Да, сэр?")
-        mainHandler.postDelayed({
-            voice.startListening()
-        }, 500L)
-    }
+                override fun onError(exception: Exception?) {
+                    if (id != session || !running) return
+                    CrashLogger.log("ОШИБКА VOSK", exception)
+                    mainHandler.postDelayed({ startMode(Mode.WAKE) }, 2000L)
+                }
 
-    // ПОЛНОСТЬЮ ПЕРЕСОЗДАЕМ VOSK
-    private fun restartVosk() {
-        if (!running) return
-        mainHandler.postDelayed({
-            try {
-                val modelDir = File(filesDir, "vosk-model")
-                val actualModelDir = if (File(modelDir, "vosk-model-small-ru-0.22").exists()) {
-                    File(modelDir, "vosk-model-small-ru-0.22")
-                } else modelDir
-                
-                voskService?.stop()
-                voskService?.shutdown()
-                
-                val recognizer = Recognizer(voskModel, 16000.0f)
-                voskService = SpeechService(recognizer, 16000.0f)
-                voskService?.startListening(object : RecognitionListener {
-                    override fun onPartialResult(hypothesis: String?) {
-                        if (hypothesis != null) {
-                            val lower = hypothesis.lowercase()
-                            if (wakeWords.any { lower.contains(it) }) {
-                                onWakeWordDetected()
-                            }
-                        }
-                    }
-
-                    override fun onResult(hypothesis: String?) {
-                        if (hypothesis != null) {
-                            val lower = hypothesis.lowercase()
-                            if (wakeWords.any { lower.contains(it) }) {
-                                onWakeWordDetected()
-                            }
-                        }
-                    }
-
-                    override fun onFinalResult(hypothesis: String?) {}
-                    override fun onError(exception: Exception?) {}
-                    override fun onTimeout() {}
-                }, 16000)
-            } catch (e: Exception) {
-                CrashLogger.log("ОШИБКА ПЕРЕЗАПУСКА VOSK", e)
+                override fun onTimeout() {
+                    if (id != session || !running) return
+                    mainHandler.postDelayed({ startMode(Mode.WAKE) }, 300L)
+                }
             }
-        }, 1500L)
+
+            if (newMode == Mode.COMMAND) {
+                svc.startListening(listener, COMMAND_TIMEOUT_MS)
+            } else {
+                svc.startListening(listener)
+            }
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА ЗАПУСКА ПРОСЛУШИВАНИЯ ($newMode)", e)
+            mainHandler.postDelayed({ startMode(Mode.WAKE) }, 3000L)
+        }
     }
 
-    private fun onHeard(rawText: String) {
-        if (!running) return
-        val text = rawText.removePrefix("__INTERRUPTED__").trim()
-        if (text.isNotBlank()) {
-            JarvisCore.handleCommand(text)
+    private fun extractText(hypothesis: String?): String {
+        if (hypothesis == null) return ""
+        return try {
+            JSONObject(hypothesis).optString("text").trim()
+        } catch (_: Exception) {
+            ""
         }
-        mainHandler.postDelayed({ restartVosk() }, 1000L)
     }
+
+    private fun isWakeWord(hypothesis: String?): Boolean {
+        if (hypothesis == null) return false
+        return try {
+            val obj = JSONObject(hypothesis)
+            val text = obj.optString("text").lowercase().trim()
+            if (text.isEmpty()) return false
+            val words = text.split(" ").filter { it.isNotEmpty() }
+            if (words.none { it in WAKE_WORDS }) return false
+
+            val arr = obj.optJSONArray("result") ?: return true
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.optString("word") in WAKE_WORDS && item.optDouble("conf", 1.0) >= MIN_CONF) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun onWakeWord() {
+        mode = Mode.IDLE
+        stopSpeech()
+        JarvisCore.speakQuick("Да, сэр?")
+        // Ждём, пока Джарвис договорит, чтобы микрофон не услышал его самого
+        mainHandler.postDelayed({ startMode(Mode.COMMAND) }, 1300L)
+    }
+
+    private fun onCommand(text: String) {
+        mode = Mode.IDLE
+        stopSpeech()
+        JarvisCore.handleCommand(text)
+        // Пока Джарвис отвечает, не слушаем слово активации, чтобы не поймать эхо
+        mainHandler.postDelayed({ startMode(Mode.WAKE) }, 3000L)
+    }
+
+    // ---------- Сервис ----------
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
@@ -198,6 +304,8 @@ class JarvisListeningService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(channelId, "Джарвис слушает", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Ждёт слово «Джарвис»"
+                setSound(null, null)
+                enableVibration(false)
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
@@ -206,6 +314,7 @@ class JarvisListeningService : Service() {
             .setContentText("Скажите «Джарвис» для активации")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
+            .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
         ServiceCompat.startForeground(this, 1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -214,11 +323,13 @@ class JarvisListeningService : Service() {
     override fun onDestroy() {
         running = false
         mainHandler.removeCallbacksAndMessages(null)
-        voskService?.stop()
-        voskService?.shutdown()
-        voskModel?.close()
-        downloadExecutor.shutdownNow()
-        if (::voice.isInitialized) voice.destroy()
+        stopSpeech()
+        try {
+            model?.close()
+        } catch (_: Throwable) {
+        }
+        model = null
+        worker.shutdownNow()
         super.onDestroy()
     }
 
