@@ -143,9 +143,16 @@ object JarvisCore {
 
     fun handleCommand(rawText: String) {
         val interrupted = rawText.startsWith("__INTERRUPTED__")
-        val trimmed = rawText.removePrefix("__INTERRUPTED__").trim()
+        val trimmed = normalizeCommand(rawText.removePrefix("__INTERRUPTED__").trim())
         val lower = trimmed.lowercase()
         updateStatus(trimmed)
+
+        // Команды телефона: звонок, будильник, фонарик, Wi-Fi
+        val phoneReply = appContextRef?.let { PhoneActions.tryHandle(it, trimmed) }
+        if (phoneReply != null) {
+            replyAndSpeak(phoneReply)
+            return
+        }
 
         when {
             lower.contains("статус модели") || lower.contains("состояние модели") -> {
@@ -246,6 +253,16 @@ object JarvisCore {
                 }
             }
         }
+    }
+
+    // Убирает «Джарвис» в начале и превращает «добавь в заметки ...» в «запиши заметку ...»
+    private fun normalizeCommand(text: String): String {
+        var t = text.trim().replace(Regex("(?iu)^джарвис[\\s,.:!]*"), "")
+        val m = Regex("(?iu)^(добавь|запиши|сохрани|создай|занеси|внеси)\\s+(в\\s+мои\\s+заметки|в\\s+заметки|в\\s+заметку|заметку)\\s*(.*)$").find(t)
+        if (m != null) {
+            t = ("запиши заметку " + m.groupValues[3].trim()).trim()
+        }
+        return t
     }
 
     private suspend fun askWeather(context: Context): String = withContext(Dispatchers.IO) {
