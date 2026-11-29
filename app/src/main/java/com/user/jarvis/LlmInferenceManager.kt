@@ -45,49 +45,47 @@ class LlmInferenceManager(
         }
     }
 
-    private fun buildPrompt(userText: String): String {
-        // Убрали жесткие запреты. Разрешили модели быть живой.
-        val system = Personality.systemPrompt() + """
+    private fun systemText(): String {
+        val base = "Ты Джарвис, голосовой ассистент. Говори по-русски, живым разговорным языком, " +
+            "без канцелярита. Отвечай коротко, одним-двумя предложениями, прямо на то, что сказал человек. " +
+            "Не повторяй его слова и не задавай лишних вопросов. Если непонятно, переспроси одним коротким вопросом. " +
+            "Например, на «как дела» ты отвечаешь: «Всё отлично, системы в норме. А у тебя как?»"
+        val rude = if (Personality.rudeModeEnabled) {
+            " Сейчас режим без цензуры: отвечай дерзко, с сарказмом и юмором, можешь ввернуть крепкое словцо."
+        } else {
+            " Тон дружелюбный, с лёгким юмором."
+        }
+        return base + rude
+    }
 
-            Ты - Джарвис, умный и живой голосовой ассистент. 
-            Отвечай естественно, как человек. Можешь поддерживать беседу, шутить, задавать встречные вопросы, если это уместно.
-            Не будь роботом. Твой ответ должен быть логичным, кратким и по делу.
-            Не повторяй слова пользователя как попугай.
-        """.trimIndent()
+    private fun buildPrompt(userText: String): String {
+        // Формат Gemma: инструкция вшита в первый ход пользователя, дальше обычная история диалога.
+        val turns = ArrayList<Pair<String, String?>>()
+        for ((u, a) in history) turns.add(u to a)
+        turns.add(userText to null)
 
         val sb = StringBuilder()
-
-        sb.append("<start_of_turn>user\n")
-        sb.append(system)
-        sb.append("<end_of_turn>\n")
-
-        sb.append("<start_of_turn>model\n")
-        sb.append("Понял. Я готов к полноценному диалогу.")
-        sb.append("<end_of_turn>\n")
-
-        for ((user, assistant) in history) {
+        turns.forEachIndexed { index, (user, assistant) ->
             sb.append("<start_of_turn>user\n")
+            if (index == 0) {
+                sb.append(systemText())
+                sb.append("\n\n")
+            }
             sb.append(user)
             sb.append("<end_of_turn>\n")
-
             sb.append("<start_of_turn>model\n")
-            sb.append(assistant)
-            sb.append("<end_of_turn>\n")
+            if (assistant != null) {
+                sb.append(assistant)
+                sb.append("<end_of_turn>\n")
+            }
         }
-
-        sb.append("<start_of_turn>user\n")
-        sb.append(userText)
-        sb.append("<end_of_turn>\n")
-
-        sb.append("<start_of_turn>model\n")
-
         return sb.toString()
     }
 
     private fun generate(engine: LlmInference, prompt: String): String {
         val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-            .setTopK(40)
-            .setTemperature(0.6f) // Подняли температуру, чтобы ответы были разнообразнее
+            .setTopK(20)
+            .setTemperature(0.4f) // Маленькая модель на высокой температуре начинает нести бред
             .build()
 
         val session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
@@ -129,6 +127,11 @@ class LlmInferenceManager(
         
         // Если модель просто выдала мусор (одно слово 10 раз подряд)
         if (hasGibberishOrRepetition(answer)) return true
+
+        // Ответ должен быть в основном на русском (иначе модель уехала в другой язык или в кашу)
+        val letters = answer.count { it.isLetter() }
+        val cyrillic = answer.count { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }
+        if (letters >= 6 && cyrillic * 10 < letters * 6) return true
         
         return false
     }
@@ -168,6 +171,8 @@ class LlmInferenceManager(
                 return@withLock try {
                     val rawResponse = generate(engine, prompt)
                         .substringBefore("<end_of_turn>")
+                        .trim()
+                        .removePrefix("Джарвис:")
                         .trim()
 
                     // Если проверка не пройдена, мы просто возвращаем null (сработает офлайн-движок),
