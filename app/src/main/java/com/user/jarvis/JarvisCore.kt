@@ -80,6 +80,38 @@ object JarvisCore {
         // Модель лежит в папке самого приложения, поэтому «доступ ко всем файлам» не нужен
         if (ModelFileManager.modelReady(appContext)) {
             startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
+        } else {
+            importModelFromSharedStorageAsync(appContext)
+        }
+    }
+
+    // Если модели нет в папке приложения — ищем jarvis.task в «Загрузках» и один раз копируем к себе
+    private fun importModelFromSharedStorageAsync(appContext: Context) {
+        if (copying || isLoadingModel) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            askAllFilesAccess(appContext)
+            return
+        }
+        copying = true
+        scope.launch {
+            try {
+                updateStatus("Ищу модель Gemma в загрузках...")
+                val source = ModelFileManager.findInSharedStorage()
+                if (source == null) {
+                    updateStatus("Файл модели (jarvis.task) не найден в загрузках")
+                    return@launch
+                }
+                updateStatus("Копирую модель в приложение (один раз, около минуты)...")
+                if (ModelFileManager.copyIntoApp(appContext, source)) {
+                    startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
+                } else {
+                    updateStatus("Не удалось скопировать модель (мало места?)")
+                }
+            } catch (e: Throwable) {
+                updateStatus("Ошибка копирования модели: ${e.message}")
+            } finally {
+                copying = false
+            }
         }
     }
 
