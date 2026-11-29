@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -87,12 +88,17 @@ class JarvisListeningService : Service() {
             try {
                 var dir = findModelDir()
                 if (dir == null) {
-                    JarvisCore.speakQuick("Скачиваю модель распознавания речи, нужен интернет.")
+                    // Ищем модель Vosk в «Загрузках» (папкой или zip-файлом) и копируем к себе
+                    importModelFromSharedStorage()
+                    dir = findModelDir()
+                }
+                if (dir == null) {
+                    JarvisCore.speakQuick("Не нашёл модель распознавания. Скачиваю, нужен интернет.")
                     downloadModel()
                     dir = findModelDir()
                 }
                 if (dir == null) {
-                    JarvisCore.speakQuick("Не смог скачать модель распознавания. Проверь интернет и перезапусти фоновый режим.")
+                    JarvisCore.speakQuick("Не получилось. Положи папку vosk-model-small-ru-0.22 в Загрузки и перезапусти фоновый режим.")
                     return@execute
                 }
                 val loaded = Model(dir.absolutePath)
@@ -125,19 +131,25 @@ class JarvisListeningService : Service() {
         return candidates.firstOrNull { isValidModel(it) }
     }
 
-    private fun downloadModel() {
-        val zipFile = File(filesDir, "vosk.zip")
+    private fun findValidModelUnder(dir: File, depth: Int, maxDepth: Int): File? {
+        if (isValidModel(dir)) return dir
+        if (depth >= maxDepth) return null
+        val children = dir.listFiles() ?: return null
+        for (c in children) {
+            if (c.isDirectory) {
+                val r = findValidModelUnder(c, depth + 1, maxDepth)
+                if (r != null) return r
+            }
+        }
+        return null
+    }
+
+    // Распаковывает zip с моделью и ставит её в папку приложения
+    private fun installFromZip(zipFile: File): Boolean {
         val tmp = File(filesDir, "vosk_tmp")
-        try {
+        return try {
             tmp.deleteRecursively()
             tmp.mkdirs()
-
-            val conn = URL(MODEL_URL).openConnection() as HttpURLConnection
-            conn.connectTimeout = 20000
-            conn.readTimeout = 30000
-            conn.inputStream.use { input ->
-                FileOutputStream(zipFile).use { output -> input.copyTo(output) }
-            }
 
             val tmpPath = tmp.canonicalPath
             ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
@@ -158,17 +170,88 @@ class JarvisListeningService : Service() {
                 }
             }
 
-            val extracted = File(tmp, MODEL_NAME)
-            val target = File(filesDir, "vosk_ru")
-            target.deleteRecursively()
-            if (!extracted.renameTo(target)) {
-                throw IllegalStateException("Не удалось переместить модель")
+            val extracted = findValidModelUnder(tmp, 0, 3)
+            if (extracted == null) {
+                false
+            } else {
+                val target = File(filesDir, "vosk_ru")
+                target.deleteRecursively()
+                extracted.renameTo(target) && isValidModel(target)
             }
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА УСТАНОВКИ МОДЕЛИ ИЗ ZIP", e)
+            false
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    private fun downloadModel() {
+        val zipFile = File(filesDir, "vosk.zip")
+        try {
+            val conn = URL(MODEL_URL).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000
+            conn.readTimeout = 30000
+            conn.inputStream.use { input ->
+                FileOutputStream(zipFile).use { output -> input.copyTo(output) }
+            }
+            installFromZip(zipFile)
         } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА СКАЧИВАНИЯ VOSK", e)
         } finally {
             zipFile.delete()
-            tmp.deleteRecursively()
+        }
+    }
+
+    // ---------- Поиск модели в общих папках телефона ----------
+
+    private fun walk(dir: File, depth: Int, maxDepth: Int, match: (File) -> Boolean): File? {
+        val children = dir.listFiles() ?: return null
+        for (c in children) {
+            if (match(c)) return c
+        }
+        if (depth >= maxDepth) return null
+        for (c in children) {
+            if (c.isDirectory && c.name != "Android" && !c.name.startsWith(".")) {
+                val r = walk(c, depth + 1, maxDepth, match)
+                if (r != null) return r
+            }
+        }
+        return null
+    }
+
+    private fun searchShared(match: (File) -> Boolean): File? {
+        val root = Environment.getExternalStorageDirectory()
+        return walk(File(root, "Download"), 0, 5, match)
+            ?: walk(File(root, "Downloads"), 0, 5, match)
+            ?: walk(File(root, "Documents"), 0, 3, match)
+            ?: walk(root, 0, 2, match)
+    }
+
+    private fun importModelFromSharedStorage() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) return
+        try {
+            // 1) готовая папка модели (где лежат am, conf, graph...)
+            val folder = searchShared { it.isDirectory && isValidModel(it) }
+            if (folder != null) {
+                val tmp = File(filesDir, "vosk_tmp")
+                tmp.deleteRecursively()
+                if (folder.copyRecursively(tmp, true)) {
+                    val target = File(filesDir, "vosk_ru")
+                    target.deleteRecursively()
+                    tmp.renameTo(target)
+                }
+                tmp.deleteRecursively()
+                if (findModelDir() != null) return
+            }
+            // 2) zip-файл модели
+            val zip = searchShared {
+                it.isFile && it.extension.equals("zip", true) &&
+                    it.name.contains("vosk", true) && it.length() > 20L * 1024 * 1024
+            }
+            if (zip != null) installFromZip(zip)
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА ПОИСКА VOSK В ЗАГРУЗКАХ", e)
         }
     }
 
