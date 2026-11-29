@@ -77,16 +77,14 @@ object JarvisCore {
 
         updateStatus("Джарвис готов")
 
-        val targetFile = ModelFileManager.modelFile(appContext)
-        val hasAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
-
-        if (hasAccess && ModelFileManager.modelReady(appContext)) {
-            startLlmAsync(appContext, targetFile.absolutePath)
+        // Модель лежит в папке самого приложения, поэтому «доступ ко всем файлам» не нужен
+        if (ModelFileManager.modelReady(appContext)) {
+            startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
         }
     }
 
     private fun startLlmAsync(appContext: Context, path: String) {
-        if (isLoadingModel) return
+        if (isLoadingModel || llm?.isReady == true) return
         isLoadingModel = true
         val manager = LlmInferenceManager(appContext, path)
         llm = manager
@@ -200,7 +198,17 @@ object JarvisCore {
                 } else {
                     updateStatus("Думаю...")
                     scope.launch {
-                        val baseReply = OfflineDialogEngine.generateReply(trimmed)
+                        // Сначала отвечает Gemma; если она не загружена или ответ неудачный — старый офлайн-движок
+                        val gemmaReply = try {
+                            llm?.reply(trimmed)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        val baseReply = if (!gemmaReply.isNullOrBlank()) {
+                            gemmaReply
+                        } else {
+                            OfflineDialogEngine.generateReply(trimmed)
+                        }
                         replyAndSpeak(combineInterrupt(interrupted, baseReply))
                     }
                 }
