@@ -237,23 +237,55 @@ object JarvisCore {
                 } else {
                     updateStatus("Думаю...")
                     scope.launch {
-                        // Сначала отвечает Gemma; если она не загружена или ответ неудачный — старый офлайн-движок
-                        val gemmaReply = try {
-                            llm?.reply(trimmed)
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        val baseReply = if (!gemmaReply.isNullOrBlank()) {
-                            gemmaReply
-                        } else {
+                        val rudeMode = Personality.rudeModeEnabled
+                        val lowerText = trimmed.lowercase()
+
+                        // 1) Живые реплики на бытовые фразы: приветствия, самочувствие, эмоции,
+                        //    советы, время, дата, вопросы о самом Джарвисе
+                        val smallTalk = SmallTalk.reply(trimmed, rudeMode)
+
+                        val baseReply: String = if (smallTalk != null) {
+                            smallTalk
+                        } else if (smallTalkKeywords.any { lowerText.contains(it) }) {
+                            // 2) Готовые ответы старого движка: шутки, загадки, программирование, «кто ты»
                             OfflineDialogEngine.generateReply(trimmed)
+                        } else {
+                            // 3) Всё остальное отвечает Gemma (если фраза не слишком короткая),
+                            //    а при неудаче запасной ответ без бреда
+                            val wordCount = lowerText.split(Regex("\\s+")).count { it.isNotBlank() }
+                            val gemmaReply = if (wordCount >= 3) {
+                                try {
+                                    llm?.reply(trimmed)
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            } else {
+                                null
+                            }
+                            if (!gemmaReply.isNullOrBlank()) {
+                                gemmaReply
+                            } else {
+                                SmallTalk.fallback(trimmed, rudeMode)
+                            }
                         }
+                        SmallTalk.remember(baseReply)
                         replyAndSpeak(combineInterrupt(interrupted, baseReply))
                     }
                 }
             }
         }
     }
+
+    // Фразы, на которые у движка есть хорошие готовые ответы
+    private val smallTalkKeywords = listOf(
+        "привет", "здарова", "хай", "здравствуй", "доброе утро", "добрый вечер",
+        "как дела", "как ты", "че как", "как сам", "как жизнь",
+        "че делаешь", "что делаешь", "чем занят", "чем занимаешься",
+        "что расскажешь", "расскажи что", "байку", "интересного",
+        "пошути", "шутк", "анекдот", "рассмеши", "скучно", "развлеки",
+        "загадк", "проверь меня", "кто ты", "что ты умеешь", "твои возможности",
+        "спасибо", "красава", "молодец", "супер", "круто"
+    )
 
     // Убирает «Джарвис» в начале и превращает «добавь в заметки ...» в «запиши заметку ...»
     private fun normalizeCommand(text: String): String {
