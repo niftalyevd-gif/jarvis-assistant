@@ -262,11 +262,14 @@ object JarvisCore {
                             } else {
                                 null
                             }
-                            if (!gemmaReply.isNullOrBlank()) {
+                                                        if (!gemmaReply.isNullOrBlank()) {
                                 gemmaReply
                             } else {
-                                SmallTalk.fallback(trimmed, rudeMode)
+                                // Если старый SmallTalk не сработал и Gemma молчит —
+                                // генерируем уникальную реплику по теме, настроению и длине фразы
+                                PhraseMatrixGenerator.generate(trimmed, rudeMode)
                             }
+
                         }
                         SmallTalk.remember(baseReply)
                         replyAndSpeak(combineInterrupt(interrupted, baseReply))
