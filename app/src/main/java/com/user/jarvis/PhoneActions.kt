@@ -40,6 +40,10 @@ object PhoneActions {
         val lower = text.lowercase().trim()
         val rude = Personality.rudeModeEnabled
 
+        // Сообщения: «напиши в ватсап Диме привет и отправь»
+        val messageReply = MessageActions.tryHandle(context, text)
+        if (messageReply != null) return messageReply
+
         if (lower.contains("фонар")) return handleFlashlight(context, lower, rude)
         if (isWifiCommand(lower)) return handleWifi(context, rude)
         if (isBluetoothCommand(lower)) return handleBluetooth(context, rude)
@@ -59,7 +63,7 @@ object PhoneActions {
 
     // ---------- Разрешения ----------
 
-    private fun requestPermissions(context: Context, perms: List<String>) {
+    fun requestPermissions(context: Context, perms: List<String>) {
         try {
             val i = Intent(context, PermissionsActivity::class.java)
             i.putExtra("perms", perms.toTypedArray())
@@ -69,7 +73,7 @@ object PhoneActions {
         }
     }
 
-    private fun missingPermissions(context: Context, perms: List<String>): List<String> {
+    fun missingPermissions(context: Context, perms: List<String>): List<String> {
         return perms.filter {
             ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
         }
@@ -206,9 +210,9 @@ object PhoneActions {
         }
     }
 
-    private class ContactMatch(val name: String, val number: String, val score: Int)
+    class ContactMatch(val name: String, val number: String, val score: Int)
 
-    private fun findContact(context: Context, words: List<String>): ContactMatch? {
+    fun findContact(context: Context, words: List<String>): ContactMatch? {
         var best: ContactMatch? = null
         val cursor = context.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
