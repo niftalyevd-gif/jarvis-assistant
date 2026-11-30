@@ -235,45 +235,38 @@ object JarvisCore {
                         replyAndSpeak(wikiReply)
                     }
                 } else {
-                    updateStatus("Думаю...")
+                                        updateStatus("Думаю...")
                     scope.launch {
                         val rudeMode = Personality.rudeModeEnabled
                         val lowerText = trimmed.lowercase()
 
-                        // 1) Живые реплики на бытовые фразы: приветствия, самочувствие, эмоции,
-                        //    советы, время, дата, вопросы о самом Джарвисе
+                        // 1) Сначала проверяем точные триггеры из SmallTalk (время, дата, "повтори", заготовленные шутки)
                         val smallTalk = SmallTalk.reply(trimmed, rudeMode)
 
-                        val baseReply: String = if (smallTalk != null) {
-                            smallTalk
-                        } else if (smallTalkKeywords.any { lowerText.contains(it) }) {
-                            // 2) Готовые ответы старого движка: шутки, загадки, программирование, «кто ты»
-                            OfflineDialogEngine.generateReply(trimmed)
-                        } else {
-                            // 3) Всё остальное отвечает Gemma (если фраза не слишком короткая),
-                            //    а при неудаче запасной ответ без бреда
-                            val wordCount = lowerText.split(Regex("\\s+")).count { it.isNotBlank() }
-                            val gemmaReply = if (wordCount >= 3) {
-                                try {
-                                    llm?.reply(trimmed)
-                                } catch (_: Throwable) {
-                                    null
-                                }
-                            } else {
-                                null
-                            }
-                                                        if (!gemmaReply.isNullOrBlank()) {
-                                gemmaReply
-                            } else {
-                                // Если старый SmallTalk не сработал и Gemma молчит —
-                                // генерируем уникальную реплику по теме, настроению и длине фразы
-                                PhraseMatrixGenerator.generate(trimmed, rudeMode)
+                        val baseReply: String = when {
+                            smallTalk != null -> smallTalk
+
+                            // 2) Заготовленные игры/загадки из старого движка
+                            smallTalkKeywords.any { lowerText.contains(it) } -> {
+                                OfflineDialogEngine.generateReply(trimmed)
                             }
 
+                            // 3) Если явно попросили подключить локальную нейросеть (Gemma)
+                            lowerText.startsWith("нейросеть ") || lowerText.startsWith("гемма ") -> {
+                                val cleanPrompt = trimmed.replace(Regex("(?i)^(нейросеть|гемма)\\s+"), "").trim()
+                                llm?.reply(cleanPrompt) ?: PhraseMatrixGenerator.generate(cleanPrompt, rudeMode)
+                            }
+
+                            // 4) ВСЁ остальное бытовое общение забирает наш генератор (без бреда от Gemma!)
+                            else -> {
+                                PhraseMatrixGenerator.generate(trimmed, rudeMode)
+                            }
                         }
+
                         SmallTalk.remember(baseReply)
                         replyAndSpeak(combineInterrupt(interrupted, baseReply))
                     }
+
                 }
             }
         }
