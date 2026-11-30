@@ -7,7 +7,7 @@ object PhraseMatrixGenerator {
     enum class Topic {
         SALAM,
         GREETING,
-        ROAST_AI, 
+        ROAST_AI,
         STATUS,
         FOOD_DRINK,
         SLEEP_TIRED,
@@ -56,13 +56,13 @@ object PhraseMatrixGenerator {
         }
         recentReplies.add(text)
     }
+
     private fun buildReply(
         topic: Topic,
         isQuestion: Boolean,
         wordCount: Int,
         rude: Boolean
     ): String {
-        // На салам и приветствия ВСЕГДА отвечаем строго приветствием, без случайных слов мимо кассы
         if (topic == Topic.SALAM || topic == Topic.GREETING) {
             val direct = PhraseBankPart1.getDirectReplies(topic, rude)
             if (Random.nextInt(100) < 65) {
@@ -71,13 +71,13 @@ object PhraseMatrixGenerator {
             val start = direct[Random.nextInt(direct.size)]
             val tail = PhraseBankPart1.getGreetingTails(rude)
             return "$start ${tail[Random.nextInt(tail.size)]}"
-            // На подколы про железо, калькулятор и бота отвечаем жёстко и в тему (без «консервов»)
+        }
+
         if (topic == Topic.ROAST_AI) {
             val roasts = PhraseBankPart2.getRoastAiReplies(rude)
             return roasts[Random.nextInt(roasts.size)]
         }
 
-        // Если это короткая реплика (1-2 слова) и НЕ вопрос — даём ёмкую живую реакцию строго по теме
         if (wordCount <= 2 && !isQuestion) {
             val shortPool = if (topic in listOf(Topic.STATUS, Topic.FOOD_DRINK, Topic.SLEEP_TIRED, Topic.MONEY_WORK, Topic.TECH_CODE)) {
                 PhraseBankPart1.getDirectReplies(topic, rude)
@@ -87,7 +87,6 @@ object PhraseMatrixGenerator {
             return shortPool[Random.nextInt(shortPool.size)]
         }
 
-        // Для полноценных фраз и вопросов собираем осмысленный ответ из базы этой конкретной темы
         val leads = if (rude) PhraseBankPart1.rudeLeads else PhraseBankPart1.politeLeads
         val cores = when (topic) {
             Topic.SALAM, Topic.GREETING, Topic.STATUS, Topic.FOOD_DRINK, Topic.SLEEP_TIRED, Topic.MONEY_WORK, Topic.TECH_CODE ->
@@ -114,6 +113,7 @@ object PhraseMatrixGenerator {
             .replaceFirstChar { it.uppercaseChar() }
             .trim()
     }
+
     private fun normalize(text: String): String {
         return text.lowercase()
             .replace('ё', 'е')
@@ -134,7 +134,6 @@ object PhraseMatrixGenerator {
         val padded = " $norm "
         return when {
             listOf("калькулятор", "тостер", "жестянк", "железяк", "консерв", "микроволновк", "пылесос", "чайник", "робот", "бот", "бездушн", "кусок кода", "машина", "нейронка", "тупой ии").any { norm.contains(it) } -> Topic.ROAST_AI
-            listOf("салам", "ассалам", "саламалейкум", "салам алейкум", "ваалейкум", "мир тебе").any { padded.contains(" $it") } -> Topic.SALAM
             listOf("салам", "ассалам", "саламалейкум", "салам алейкум", "ваалейкум", "мир тебе").any { padded.contains(" $it") } -> Topic.SALAM
             listOf("привет", "здаров", "здорова", "хай", "салют", "доброе утро", "добрый день", "добрый вечер", "приветствую", "хэллоу").any { padded.contains(" $it") } -> Topic.GREETING
             listOf("как дела", "как ты", "че как", "чё как", "как сам", "как жизнь", "как оно", "как настроение", "что нового", "че нового").any { norm.contains(it) } -> Topic.STATUS
