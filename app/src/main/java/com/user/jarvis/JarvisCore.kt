@@ -237,11 +237,18 @@ object JarvisCore {
                 } else {
                                         updateStatus("Думаю...")
                     scope.launch {
-                        val rudeMode = Personality.rudeModeEnabled
+                                                val rudeMode = Personality.rudeModeEnabled
                         val lowerText = trimmed.lowercase()
 
-                        // 1) Сначала проверяем точные триггеры из SmallTalk (время, дата, "повтори", заготовленные шутки)
-                        val smallTalk = SmallTalk.reply(trimmed, rudeMode)
+                        // Если пользователь подкалывает Джарвиса как ИИ/робота — сразу отдаём в наш новый банк,
+                        // минуя старый SmallTalk с его «консервами»
+                        val isAiRoast = listOf(
+                            "калькулятор", "тостер", "жестянк", "железяк", "консерв",
+                            "микроволновк", "пылесос", "чайник", "робот", "бот", "бездушн", "кусок кода"
+                        ).any { lowerText.contains(it) }
+
+                        val smallTalk = if (isAiRoast) null else SmallTalk.reply(trimmed, rudeMode)
+
 
                         val baseReply: String = when {
                             smallTalk != null -> smallTalk
