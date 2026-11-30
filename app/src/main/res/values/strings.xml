@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Jarvis</string>
+    <string name="accessibility_description">Позволяет Джарвису нажимать «Отправить» в WhatsApp, Telegram и ВКонтакте после вашей голосовой команды. Работает только в этих приложениях.</string>
 </resources>
