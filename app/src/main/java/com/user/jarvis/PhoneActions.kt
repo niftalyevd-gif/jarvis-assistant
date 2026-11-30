@@ -42,6 +42,7 @@ object PhoneActions {
 
         if (lower.contains("фонар")) return handleFlashlight(context, lower, rude)
         if (isWifiCommand(lower)) return handleWifi(context, rude)
+        if (isBluetoothCommand(lower)) return handleBluetooth(context, rude)
         if (Regex("^(позвони|набери|вызови|звони)\\s+.+").containsMatchIn(lower)) {
             return handleCall(context, lower, rude)
         }
@@ -130,6 +131,28 @@ object PhoneActions {
         } catch (e: Exception) {
             CrashLogger.log("ОШИБКА WI-FI", e)
             "Не удалось открыть настройки Wi-Fi."
+        }
+    }
+
+    // ---------- Bluetooth ----------
+
+    private fun isBluetoothCommand(lower: String): Boolean {
+        val bt = Regex("(блютуз|блютус|блютус|блю\\s*тус|блю\\s*туз|bluetooth|синий зуб)").containsMatchIn(lower)
+        val verb = Regex("(включи|выключи|отключи|подключи|выруби|вруби|открой|настрой)").containsMatchIn(lower)
+        return bt && verb
+    }
+
+    private fun handleBluetooth(context: Context, rude: Boolean): String {
+        return try {
+            context.startActivity(newTask(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)))
+            if (rude) {
+                "Открыл настройки Bluetooth. Включить его самому Android не даёт, нажми переключатель."
+            } else {
+                "Открываю настройки Bluetooth, сэр. Android не позволяет включать его программно, нажмите переключатель."
+            }
+        } catch (e: Exception) {
+            CrashLogger.log("ОШИБКА BLUETOOTH", e)
+            "Не удалось открыть настройки Bluetooth."
         }
     }
 
