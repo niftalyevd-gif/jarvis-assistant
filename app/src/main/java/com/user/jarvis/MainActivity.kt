@@ -32,6 +32,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import kotlinx.coroutines.launch
 import kotlin.system.exitProcess
+import android.widget.FrameLayout
 
 class MainActivity : AppCompatActivity() {
 
@@ -160,7 +161,7 @@ class MainActivity : AppCompatActivity() {
             addTextMessageToChat("Системы онлайн, сэр. Можете говорить или писать сюда.", isUser = false)
             
             chatScrollView?.visibility = View.INVISIBLE
-
+            showIronManIntro()
         } catch (e: Exception) {
             CrashLogger.log("ОШИБКА В ONCREATE", e)
             val errorView = TextView(this).apply {
@@ -383,5 +384,22 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         voice?.destroy()
+    }
+        private fun showIronManIntro() {
+    val root = findViewById<FrameLayout>(android.R.id.content)
+
+    lateinit var intro: IronManIntroView
+
+    intro = IronManIntroView(this) {
+        root.removeView(intro)
+    }
+
+    root.addView(
+        intro,
+        FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+    )
     }
 }
