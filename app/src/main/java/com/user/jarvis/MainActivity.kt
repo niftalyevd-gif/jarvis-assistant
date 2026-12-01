@@ -33,6 +33,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import kotlinx.coroutines.launch
 import kotlin.system.exitProcess
 import android.widget.FrameLayout
+import android.widget.VideoView
 
 class MainActivity : AppCompatActivity() {
 
@@ -385,21 +386,63 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         voice?.destroy()
     }
-        private fun showIronManIntro() {
-    val root = findViewById<FrameLayout>(android.R.id.content)
+    /**
+     * Заставка при запуске: видео res/raw/intro.mp4 на весь экран.
+     * Тап по экрану пропускает заставку. Если файла нет или он не играет,
+     * приложение просто продолжает работу без заставки.
+     */
+    private fun showIronManIntro() {
+        val rawId = resources.getIdentifier("intro", "raw", packageName)
+        if (rawId == 0) return
 
-    lateinit var intro: IronManIntroView
+        val root = findViewById<FrameLayout>(android.R.id.content)
 
-    intro = IronManIntroView(this) {
-        root.removeView(intro)
-    }
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(Color.BLACK)
+        overlay.isClickable = true
 
-    root.addView(
-        intro,
-        FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+        val video = VideoView(this)
+        overlay.addView(
+            video,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
         )
-    )
+
+        var finished = false
+        fun finishIntro() {
+            if (finished) return
+            finished = true
+            try {
+                video.stopPlayback()
+            } catch (_: Exception) {
+            }
+            root.removeView(overlay)
+        }
+
+        video.setOnCompletionListener { finishIntro() }
+        video.setOnErrorListener { _, _, _ ->
+            finishIntro()
+            true
+        }
+        overlay.setOnClickListener { finishIntro() }
+
+        root.addView(
+            overlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        try {
+            video.setVideoURI(Uri.parse("android.resource://" + packageName + "/" + rawId))
+            video.start()
+        } catch (e: Exception) {
+            CrashLogger.log("ОШИБКА ЗАСТАВКИ", e)
+            finishIntro()
+        }
     }
 }
