@@ -9,6 +9,11 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.*
 import kotlin.random.Random
+import kotlin.math.pow
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.cos
+import kotlin.math.abs
 
 /**
  * Кинематографичная 3D-интро-заставка J.A.R.V.I.S. / Iron Man.
