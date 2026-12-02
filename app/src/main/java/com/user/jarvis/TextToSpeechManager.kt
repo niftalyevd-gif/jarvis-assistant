@@ -337,6 +337,7 @@ private fun saveTtsLog(
             }
 
             Log.i(TAG, "Воспроизведение завершено")
+            saveTtsLog("Воспроизведение завершено")
 
         } catch (e: Throwable) {
             Log.e(TAG, "Ошибка AudioTrack", e)
