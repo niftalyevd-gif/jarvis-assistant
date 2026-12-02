@@ -242,10 +242,11 @@ object JarvisCore {
 
                         // Если пользователь подкалывает Джарвиса как ИИ/робота — сразу отдаём в наш новый банк,
                         // минуя старый SmallTalk с его «консервами»
+                        val spacedLower = " " + lowerText.replace(Regex("[^а-яёa-z0-9]+"), " ")
                         val isAiRoast = listOf(
                             "калькулятор", "тостер", "жестянк", "железяк", "консерв",
                             "микроволновк", "пылесос", "чайник", "робот", "бот", "бездушн", "кусок кода"
-                        ).any { lowerText.contains(it) }
+                        ).any { spacedLower.contains(" " + it) }
 
                         val smallTalk = if (isAiRoast) null else SmallTalk.reply(trimmed, rudeMode)
 
