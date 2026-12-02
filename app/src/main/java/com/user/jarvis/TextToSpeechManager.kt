@@ -12,7 +12,6 @@ import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
-import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -58,13 +57,17 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
-    private fun hasLocalVoiceFiles(dir: File): Boolean {
-        val model = File(dir, MODEL_FILE)
-        val tokens = File(dir, TOKENS_FILE)
-        val dataDir = File(dir, DATA_DIR)
-        return model.exists() && model.length() > 0 &&
-            tokens.exists() && tokens.length() > 0 &&
-            dataDir.exists() && dataDir.isDirectory
+    private fun hasAssetVoiceFiles(): Boolean {
+        return try {
+            val rootItems = appContext.assets.list(VOICE_DIR_NAME)?.toSet() ?: emptySet()
+            val dataItems = appContext.assets.list("$VOICE_DIR_NAME/$DATA_DIR") ?: emptyArray()
+            rootItems.contains(MODEL_FILE) &&
+                rootItems.contains(TOKENS_FILE) &&
+                dataItems.isNotEmpty()
+        } catch (e: Exception) {
+            saveTtsLog("Ошибка проверки assets/$VOICE_DIR_NAME: ${e.message}", e)
+            false
+        }
     }
 
     private fun initEngineInternal() {
@@ -73,44 +76,29 @@ class TextToSpeechManager(context: Context) {
             tts?.release()
             tts = null
 
-            val localDir = File(appContext.filesDir, VOICE_DIR_NAME)
-
-            val engine = if (hasLocalVoiceFiles(localDir)) {
-                Log.i(TAG, "Загружаю голос Дениса из локального хранилища: ${localDir.absolutePath}")
-                saveTtsLog("Загрузка голоса из локальной папки ${localDir.absolutePath}")
-                val config = OfflineTtsConfig(
-                    model = OfflineTtsModelConfig(
-                        vits = OfflineTtsVitsModelConfig(
-                            model = File(localDir, MODEL_FILE).absolutePath,
-                            tokens = File(localDir, TOKENS_FILE).absolutePath,
-                            dataDir = File(localDir, DATA_DIR).absolutePath
-                        ),
-                        numThreads = 2,
-                        debug = false
-                    )
-                )
-                OfflineTts(config = config)
-            } else {
-                Log.i(TAG, "Локальные файлы голоса не найдены, пробую assets/$VOICE_DIR_NAME")
-                saveTtsLog("Локальной папки нет, загрузка из assets/$VOICE_DIR_NAME")
-                val config = OfflineTtsConfig(
-                    model = OfflineTtsModelConfig(
-                        vits = OfflineTtsVitsModelConfig(
-                            model = "$VOICE_DIR_NAME/$MODEL_FILE",
-                            tokens = "$VOICE_DIR_NAME/$TOKENS_FILE",
-                            dataDir = "$VOICE_DIR_NAME/$DATA_DIR"
-                        ),
-                        numThreads = 2,
-                        debug = false
-                    )
-                )
-                OfflineTts(assetManager = appContext.assets, config = config)
+            if (!hasAssetVoiceFiles()) {
+                saveTtsLog("В assets/$VOICE_DIR_NAME нет нужных файлов ($MODEL_FILE, $TOKENS_FILE, $DATA_DIR)")
+                return
             }
 
-            tts = engine
+            saveTtsLog("Загрузка голоса из assets/$VOICE_DIR_NAME")
+
+            val config = OfflineTtsConfig(
+                model = OfflineTtsModelConfig(
+                    vits = OfflineTtsVitsModelConfig(
+                        model = "$VOICE_DIR_NAME/$MODEL_FILE",
+                        tokens = "$VOICE_DIR_NAME/$TOKENS_FILE",
+                        dataDir = "$VOICE_DIR_NAME/$DATA_DIR"
+                    ),
+                    numThreads = 2,
+                    debug = false
+                )
+            )
+
+            tts = OfflineTts(assetManager = appContext.assets, config = config)
             ready = true
-            Log.i(TAG, "Голос Дениса успешно загружен")
-            saveTtsLog("Голос Дениса успешно загружен")
+            Log.i(TAG, "Голос Дениса успешно загружен из assets")
+            saveTtsLog("Голос Дениса успешно загружен из assets")
         } catch (e: Throwable) {
             ready = false
             tts = null
@@ -235,7 +223,7 @@ class TextToSpeechManager(context: Context) {
         executor.execute {
             try {
                 if (currentGeneration != generation.get()) {
-                    saveTtsLog("Отмена озвучки: устарел generation ($currentGeneration != ${generation.get()})")
+                    saveTtsLog("Отмена озвучки: устарел generation")
                     return@execute
                 }
 
@@ -307,7 +295,6 @@ class TextToSpeechManager(context: Context) {
 
         try {
             if (token != generation.get()) {
-                saveTtsLog("playSamples прерван до создания AudioTrack")
                 return
             }
 
@@ -345,7 +332,6 @@ class TextToSpeechManager(context: Context) {
             currentTrack = track
 
             if (token != generation.get()) {
-                saveTtsLog("playSamples прерван после создания AudioTrack")
                 return
             }
 
@@ -369,7 +355,7 @@ class TextToSpeechManager(context: Context) {
             }
 
             track.play()
-            saveTtsLog("AudioTrack запущен (playState=${track.playState})")
+            saveTtsLog("AudioTrack запущен")
 
             val durationMs = samples.size * 1000L / sampleRate
             val timeoutMs = durationMs + 2000L
@@ -383,7 +369,7 @@ class TextToSpeechManager(context: Context) {
 
                 if (System.currentTimeMillis() - startTime > timeoutMs) {
                     Log.e(TAG, "Таймаут воспроизведения AudioTrack")
-                    saveTtsLog("Таймаут воспроизведения AudioTrack (played=$playedFrames / ${samples.size})")
+                    saveTtsLog("Таймаут воспроизведения AudioTrack")
                     break
                 }
 
