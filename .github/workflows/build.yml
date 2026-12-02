@@ -37,38 +37,11 @@ jobs:
           rm -f app/src/main/assets/denis/.gitkeep
           ls -la app/src/main/assets/denis
 
-      - name: Locate Android project and Gradle
-        run: |
-          SETTINGS_FILE=$(find . -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
-          if [ -n "$SETTINGS_FILE" ]; then
-            PROJ_DIR=$(dirname "$SETTINGS_FILE")
-          else
-            BUILD_FILE=$(find . -maxdepth 4 \( -name "build.gradle.kts" -o -name "build.gradle" \) | head -n 1)
-            PROJ_DIR=$(dirname "$BUILD_FILE")
-          fi
-          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
-          echo "Найдена папка проекта: $PROJ_DIR"
-
-          if [ -f "$PROJ_DIR/gradlew" ]; then
-            chmod +x "$PROJ_DIR/gradlew"
-            echo "HAS_GW=1" >> "$GITHUB_ENV"
-          else
-            echo "HAS_GW=0" >> "$GITHUB_ENV"
-            sudo apt-get update && sudo apt-get install -y gradle
-          fi
-
       - name: Build Debug APK
-        run: |
-          cd "$PROJ_DIR"
-          ls -la
-          if [ "$HAS_GW" = "1" ]; then
-            ./gradlew assembleDebug --no-daemon
-          else
-            gradle assembleDebug --no-daemon
-          fi
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: "**/build/outputs/apk/debug/*.apk"
+          path: app/build/outputs/apk/debug/app-debug.apk
