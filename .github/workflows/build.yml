@@ -37,14 +37,30 @@ jobs:
           rm -f app/src/main/assets/denis/.gitkeep
           ls -la app/src/main/assets/denis
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Setup Gradle wrapper or system Gradle
+        run: |
+          GW=$(find . -maxdepth 3 -name "gradlew" | head -n 1)
+          if [ -n "$GW" ]; then
+            GW_DIR=$(dirname "$GW")
+            echo "GW_DIR=$GW_DIR" >> "$GITHUB_ENV"
+            chmod +x "$GW"
+            echo "HAS_GW=1" >> "$GITHUB_ENV"
+          else
+            echo "HAS_GW=0" >> "$GITHUB_ENV"
+            sudo apt-get update && sudo apt-get install -y gradle
+          fi
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: |
+          if [ "$HAS_GW" = "1" ]; then
+            cd "$GW_DIR"
+            ./gradlew assembleDebug
+          else
+            gradle assembleDebug --no-daemon
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: "**/build/outputs/apk/debug/*.apk"
