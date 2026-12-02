@@ -1,6 +1,5 @@
 package com.user.jarvis
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
@@ -17,7 +16,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -72,7 +70,11 @@ object JarvisCore {
         val appContext = context.applicationContext
         appContextRef = appContext
         OfflineDialogEngine.init(appContext)
-        if (tts == null) tts = TextToSpeechManager(appContext)
+        if (tts == null) {
+            tts = TextToSpeechManager(appContext)
+        } else {
+            tts?.reload()
+        }
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
 
         updateStatus("Джарвис готов")
@@ -82,6 +84,19 @@ object JarvisCore {
             startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
         } else {
             importModelFromSharedStorageAsync(appContext)
+        }
+    }
+
+    /**
+     * Вызывай после скачивания/распаковки голоса или моделей из GitHub Releases,
+     * чтобы переинициализировать TTS без перезапуска приложения.
+     */
+    fun reloadVoice() {
+        val ctx = appContextRef ?: return
+        if (tts == null) {
+            tts = TextToSpeechManager(ctx)
+        } else {
+            tts?.reload()
         }
     }
 
@@ -223,9 +238,14 @@ object JarvisCore {
                     replyAndSpeak(combineInterrupt(interrupted, baseReply))
                 } else if (lower.contains("погода") || lower.contains("температура")) {
                     updateStatus("Смотрю погоду...")
-                    scope.launch {
-                        val weatherReply = askWeather(appContextRef!!)
-                        replyAndSpeak(weatherReply)
+                    val ctx = appContextRef
+                    if (ctx == null) {
+                        replyAndSpeak("Контекст приложения недоступен.")
+                    } else {
+                        scope.launch {
+                            val weatherReply = askWeather(ctx)
+                            replyAndSpeak(weatherReply)
+                        }
                     }
                 } else if (lower.startsWith("что такое") || lower.startsWith("кто такой")) {
                     val query = trimmed.replace(Regex("(?i)^(что такое|кто такой)\\s+"), "").trim()
@@ -235,13 +255,11 @@ object JarvisCore {
                         replyAndSpeak(wikiReply)
                     }
                 } else {
-                                        updateStatus("Думаю...")
+                    updateStatus("Думаю...")
                     scope.launch {
-                                                val rudeMode = Personality.rudeModeEnabled
+                        val rudeMode = Personality.rudeModeEnabled
                         val lowerText = trimmed.lowercase()
 
-                        // Если пользователь подкалывает Джарвиса как ИИ/робота — сразу отдаём в наш новый банк,
-                        // минуя старый SmallTalk с его «консервами»
                         val spacedLower = " " + lowerText.replace(Regex("[^а-яёa-z0-9]+"), " ")
                         val isAiRoast = listOf(
                             "калькулятор", "тостер", "жестянк", "железяк", "консерв",
@@ -250,22 +268,18 @@ object JarvisCore {
 
                         val smallTalk = if (isAiRoast) null else SmallTalk.reply(trimmed, rudeMode)
 
-
                         val baseReply: String = when {
                             smallTalk != null -> smallTalk
 
-                            // 2) Заготовленные игры/загадки из старого движка
                             smallTalkKeywords.any { lowerText.contains(it) } -> {
                                 OfflineDialogEngine.generateReply(trimmed)
                             }
 
-                            // 3) Если явно попросили подключить локальную нейросеть (Gemma)
                             lowerText.startsWith("нейросеть ") || lowerText.startsWith("гемма ") -> {
                                 val cleanPrompt = trimmed.replace(Regex("(?i)^(нейросеть|гемма)\\s+"), "").trim()
                                 llm?.reply(cleanPrompt) ?: PhraseMatrixGenerator.generate(cleanPrompt, rudeMode)
                             }
 
-                            // 4) ВСЁ остальное бытовое общение забирает наш генератор (без бреда от Gemma!)
                             else -> {
                                 PhraseMatrixGenerator.generate(trimmed, rudeMode)
                             }
@@ -274,13 +288,11 @@ object JarvisCore {
                         SmallTalk.remember(baseReply)
                         replyAndSpeak(combineInterrupt(interrupted, baseReply))
                     }
-
                 }
             }
         }
     }
 
-    // Фразы, на которые у движка есть хорошие готовые ответы
     private val smallTalkKeywords = listOf(
         "привет", "здарова", "хай", "здравствуй", "доброе утро", "добрый вечер",
         "как дела", "как ты", "че как", "как сам", "как жизнь",
@@ -291,7 +303,6 @@ object JarvisCore {
         "спасибо", "красава", "молодец", "супер", "круто"
     )
 
-    // Убирает «Джарвис» в начале и превращает «добавь в заметки ...» в «запиши заметку ...»
     private fun normalizeCommand(text: String): String {
         var t = text.trim().replace(Regex("(?iu)^джарвис[\\s,.:!]*"), "")
         val m = Regex("(?iu)^(добавь|запиши|сохрани|создай|занеси|внеси)\\s+(в\\s+мои\\s+заметки|в\\s+заметки|в\\s+заметку|заметку)\\s*(.*)$").find(t)
@@ -304,11 +315,11 @@ object JarvisCore {
     private suspend fun askWeather(context: Context): String = withContext(Dispatchers.IO) {
         try {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) 
+            val loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            
+
             if (loc == null) return@withContext "Не могу определить координаты. Включи геолокацию."
-            
+
             val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
             val request = Request.Builder().url(url).get().build()
             httpClient.newCall(request).execute().use { response ->
@@ -335,7 +346,7 @@ object JarvisCore {
                 val json = org.json.JSONObject(body)
                 val extract = json.optString("extract", "")
                 if (extract.isBlank()) return@withContext "В Википедии нет статьи «$query»."
-                
+
                 val sentences = extract.split(Regex("(?<=[.!?])\\s+"))
                 sentences.take(2).joinToString(" ")
             }
