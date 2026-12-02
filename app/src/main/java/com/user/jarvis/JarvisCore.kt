@@ -33,6 +33,7 @@ object JarvisCore {
     private var permissionAsked = false
     private var copying = false
     private var isLoadingModel = false
+    private var downloadingVoice = false
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -79,7 +80,8 @@ object JarvisCore {
 
         updateStatus("Джарвис готов")
 
-        // Модель лежит в папке самого приложения, поэтому «доступ ко всем файлам» не нужен
+        ensureDenisVoiceAsync(appContext)
+
         if (ModelFileManager.modelReady(appContext)) {
             startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
         } else {
@@ -87,10 +89,28 @@ object JarvisCore {
         }
     }
 
-    /**
-     * Вызывай после скачивания/распаковки голоса или моделей из GitHub Releases,
-     * чтобы переинициализировать TTS без перезапуска приложения.
-     */
+    private fun ensureDenisVoiceAsync(appContext: Context) {
+        if (downloadingVoice) return
+        if (ModelFileManager.isDenisVoiceReady(appContext)) {
+            reloadVoice()
+            return
+        }
+        downloadingVoice = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                updateStatus("Скачиваю голос Дениса из релизов...")
+                val ok = ModelFileManager.downloadAndInstallDenisVoice(appContext)
+                if (!ok) {
+                    updateStatus("Не удалось загрузить голос Дениса")
+                }
+            } catch (e: Throwable) {
+                updateStatus("Ошибка загрузки голоса: ${e.message}")
+            } finally {
+                downloadingVoice = false
+            }
+        }
+    }
+
     fun reloadVoice() {
         val ctx = appContextRef ?: return
         if (tts == null) {
@@ -100,7 +120,6 @@ object JarvisCore {
         }
     }
 
-    // Если модели нет в папке приложения — ищем jarvis.task в «Загрузках» и один раз копируем к себе
     private fun importModelFromSharedStorageAsync(appContext: Context) {
         if (copying || isLoadingModel) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
@@ -162,7 +181,6 @@ object JarvisCore {
         val lower = trimmed.lowercase()
         updateStatus(trimmed)
 
-        // Команды телефона: звонок, будильник, фонарик, Wi-Fi
         val phoneReply = appContextRef?.let { PhoneActions.tryHandle(it, trimmed) }
         if (phoneReply != null) {
             replyAndSpeak(phoneReply)
