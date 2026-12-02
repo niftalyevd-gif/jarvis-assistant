@@ -26,7 +26,7 @@ object ModelFileManager {
     private const val DENIS_DATA_DIR = "espeak-ng-data"
 
     // Замени на прямую ссылку на .zip файл в твоём GitHub Release
-    private const val DENIS_RELEASE_URL =
+    private const val https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2
         "https://github.com/OWNER/REPO/releases/download/TAG/denis.zip"
 
     private fun searchDirs(context: Context): List<File> =
