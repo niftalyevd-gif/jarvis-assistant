@@ -20,7 +20,8 @@ class TextToSpeechManager(context: Context) {
     companion object {
         private const val TAG = "JarvisVoice"
         private const val VOICE_DIR_NAME = "denis"
-        private const val MODEL_FILE = "ru_RU-denis-medium.onnx"
+        private const val PREFERRED_MODEL_FILE = "ru_RU-denis-medium.onnx"
+        private const val FALLBACK_MODEL_FILE = "model.onnx"
         private const val TOKENS_FILE = "tokens.txt"
         private const val DATA_DIR = "espeak-ng-data"
     }
@@ -57,11 +58,19 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
+    private fun resolveModelFileName(rootItems: Set<String>): String? {
+        return when {
+            rootItems.contains(PREFERRED_MODEL_FILE) -> PREFERRED_MODEL_FILE
+            rootItems.contains(FALLBACK_MODEL_FILE) -> FALLBACK_MODEL_FILE
+            else -> rootItems.firstOrNull { it.endsWith(".onnx", ignoreCase = true) }
+        }
+    }
+
     private fun hasAssetVoiceFiles(): Boolean {
         return try {
             val rootItems = appContext.assets.list(VOICE_DIR_NAME)?.toSet() ?: emptySet()
             val dataItems = appContext.assets.list("$VOICE_DIR_NAME/$DATA_DIR") ?: emptyArray()
-            rootItems.contains(MODEL_FILE) &&
+            resolveModelFileName(rootItems) != null &&
                 rootItems.contains(TOKENS_FILE) &&
                 dataItems.isNotEmpty()
         } catch (e: Exception) {
@@ -76,17 +85,21 @@ class TextToSpeechManager(context: Context) {
             tts?.release()
             tts = null
 
-            if (!hasAssetVoiceFiles()) {
-                saveTtsLog("В assets/$VOICE_DIR_NAME нет нужных файлов ($MODEL_FILE, $TOKENS_FILE, $DATA_DIR)")
+            val rootItems = appContext.assets.list(VOICE_DIR_NAME)?.toSet() ?: emptySet()
+            val modelName = resolveModelFileName(rootItems)
+            val dataItems = appContext.assets.list("$VOICE_DIR_NAME/$DATA_DIR") ?: emptyArray()
+
+            if (modelName == null || !rootItems.contains(TOKENS_FILE) || dataItems.isEmpty()) {
+                saveTtsLog("В assets/$VOICE_DIR_NAME нет нужных файлов (onnx, $TOKENS_FILE, $DATA_DIR)")
                 return
             }
 
-            saveTtsLog("Загрузка голоса из assets/$VOICE_DIR_NAME")
+            saveTtsLog("Загрузка голоса из assets/$VOICE_DIR_NAME ($modelName)")
 
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
                     vits = OfflineTtsVitsModelConfig(
-                        model = "$VOICE_DIR_NAME/$MODEL_FILE",
+                        model = "$VOICE_DIR_NAME/$modelName",
                         tokens = "$VOICE_DIR_NAME/$TOKENS_FILE",
                         dataDir = "$VOICE_DIR_NAME/$DATA_DIR"
                     ),
