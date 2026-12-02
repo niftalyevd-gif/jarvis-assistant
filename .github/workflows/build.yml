@@ -14,7 +14,7 @@ jobs:
       - name: Download sherpa-onnx AAR
         run: |
           mkdir -p app/libs
-          AAR_URL=$(curl -s https://github.com | grep "browser_download_url" | grep -E "sherpa-onnx-[0-9.]+\.aar\"" | head -n 1 | cut -d '"' -f 4)
+          AAR_URL=$(curl -s https://github.com/repos/k2-fsa/sherpa-onnx/releases/latest | grep "browser_download_url" | grep -E "sherpa-onnx-[0-9.]+\.aar\"" | head -n 1 | cut -d '"' -f 4)
           echo "Downloading AAR from: $AAR_URL"
           curl -fL --retry 3 -o app/libs/sherpa-onnx.aar "$AAR_URL"
 
