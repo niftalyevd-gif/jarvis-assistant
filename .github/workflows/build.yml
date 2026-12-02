@@ -37,13 +37,20 @@ jobs:
           rm -f app/src/main/assets/denis/.gitkeep
           ls -la app/src/main/assets/denis
 
-      - name: Setup Gradle wrapper or system Gradle
+      - name: Locate Android project and Gradle
         run: |
-          GW=$(find . -maxdepth 3 -name "gradlew" | head -n 1)
-          if [ -n "$GW" ]; then
-            GW_DIR=$(dirname "$GW")
-            echo "GW_DIR=$GW_DIR" >> "$GITHUB_ENV"
-            chmod +x "$GW"
+          SETTINGS_FILE=$(find . -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+          if [ -n "$SETTINGS_FILE" ]; then
+            PROJ_DIR=$(dirname "$SETTINGS_FILE")
+          else
+            BUILD_FILE=$(find . -maxdepth 4 \( -name "build.gradle.kts" -o -name "build.gradle" \) | head -n 1)
+            PROJ_DIR=$(dirname "$BUILD_FILE")
+          fi
+          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
+          echo "Найдена папка проекта: $PROJ_DIR"
+
+          if [ -f "$PROJ_DIR/gradlew" ]; then
+            chmod +x "$PROJ_DIR/gradlew"
             echo "HAS_GW=1" >> "$GITHUB_ENV"
           else
             echo "HAS_GW=0" >> "$GITHUB_ENV"
@@ -52,9 +59,10 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          cd "$PROJ_DIR"
+          ls -la
           if [ "$HAS_GW" = "1" ]; then
-            cd "$GW_DIR"
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --no-daemon
           else
             gradle assembleDebug --no-daemon
           fi
