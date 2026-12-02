@@ -1,3 +1,4 @@
+
 package com.user.jarvis
 
 import android.content.Context
@@ -7,35 +8,43 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
+import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class TextToSpeechManager(context: Context) {
 
-    private val maxChunkLength = 220
+    companion object {
+        private const val TAG = "JarvisVoice"
+    }
 
     private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager =
+        appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
     private val executor = Executors.newSingleThreadExecutor()
+    private val generation = AtomicInteger(0)
 
     @Volatile
     private var ready = false
-    @Volatile
-    private var isStopped = false
 
-    private var tts: OfflineTts? = null
+    @Volatile
     private var currentTrack: AudioTrack? = null
+
+    @Volatile
+    private var tts: OfflineTts? = null
+
     private var focusRequest: AudioFocusRequest? = null
 
     init {
         executor.execute {
             try {
+                Log.i(TAG, "Начинаю загрузку голоса Дениса")
+
                 val config = OfflineTtsConfig(
                     model = OfflineTtsModelConfig(
                         vits = OfflineTtsVitsModelConfig(
@@ -47,27 +56,42 @@ class TextToSpeechManager(context: Context) {
                         debug = false
                     )
                 )
-                tts = OfflineTts(assetManager = appContext.assets, config = config)
+
+                val engine = OfflineTts(
+                    assetManager = appContext.assets,
+                    config = config
+                )
+
+                tts = engine
                 ready = true
-            } catch (e: Exception) {
-                CrashLogger.log("ОШИБКА ИНИЦИАЛИЗАЦИИ ГОЛОСА ДЕНИСА", e)
+
+                Log.i(TAG, "Голос Дениса успешно загружен")
+
+            } catch (e: Throwable) {
+                ready = false
+                Log.e(TAG, "Не удалось загрузить голос Дениса", e)
             }
         }
     }
 
-    private fun requestDuckFocus() {
+    private fun requestAudioFocus() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                val attributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(attrs)
+
+                val request = AudioFocusRequest.Builder(
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+                    .setAudioAttributes(attributes)
                     .setAcceptsDelayedFocusGain(false)
                     .build()
-                focusRequest = req
-                audioManager.requestAudioFocus(req)
+
+                focusRequest = request
+                audioManager.requestAudioFocus(request)
+
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.requestAudioFocus(
@@ -76,140 +100,285 @@ class TextToSpeechManager(context: Context) {
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Ошибка получения аудиофокуса", e)
         }
     }
 
-    private fun abandonFocus() {
+    private fun abandonAudioFocus() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                focusRequest?.let {
+                    audioManager.abandonAudioFocusRequest(it)
+                }
                 focusRequest = null
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.abandonAudioFocus(null)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Ошибка освобождения аудиофокуса", e)
         }
     }
 
     private fun prepare(text: String): String {
-        var t = text.replace("\n", " ")
+        var result = text
+            .replace("\n", " ")
             .replace("...", " ")
             .replace("…", " ")
             .replace(Regex("[*#_~`]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (t.isEmpty()) return t
-        if (!t.endsWith(".") && !t.endsWith("?") && !t.endsWith("!")) {
-            t += "."
+
+        if (result.isNotEmpty() &&
+            !result.endsWith(".") &&
+            !result.endsWith("?") &&
+            !result.endsWith("!")
+        ) {
+            result += "."
         }
-        return t
+
+        return result
     }
 
-    private fun chunks(text: String): List<String> {
-        if (text.length <= maxChunkLength) return listOf(text)
-        val parts = text.split(Regex("(?<=[.?!])\\s+"))
-        val result = mutableListOf<String>()
-        var current = StringBuilder()
-        for (part in parts) {
-            if (current.isNotEmpty() && current.length + part.length + 1 > maxChunkLength) {
-                result.add(current.toString())
-                current = StringBuilder()
-            }
-            if (current.isNotEmpty()) current.append(' ')
-            current.append(part)
+    private fun splitText(text: String): List<String> {
+        val maxLength = 220
+
+        if (text.length <= maxLength) {
+            return listOf(text)
         }
-        if (current.isNotEmpty()) result.add(current.toString())
+
+        val sentences = text.split(Regex("(?<=[.?!])\\s+"))
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+
+        for (sentence in sentences) {
+            if (current.isNotEmpty() &&
+                current.length + sentence.length + 1 > maxLength
+            ) {
+                result.add(current.toString())
+                current.clear()
+            }
+
+            if (current.isNotEmpty()) {
+                current.append(' ')
+            }
+
+            current.append(sentence)
+        }
+
+        if (current.isNotEmpty()) {
+            result.add(current.toString())
+        }
+
         return result
     }
 
     fun speak(text: String, languageTag: String = "ru-RU") {
         val prepared = prepare(text)
-        if (prepared.isEmpty()) return
+
+        if (prepared.isBlank()) {
+            Log.w(TAG, "Пустой текст для озвучки")
+            return
+        }
 
         stop()
-        isStopped = false
+
+        val currentGeneration = generation.get()
 
         executor.execute {
-            if (!ready || tts == null || isStopped) return@execute
+            try {
+                if (currentGeneration != generation.get()) {
+                    return@execute
+                }
 
-            requestDuckFocus()
-            val list = chunks(prepared)
+                val engine = tts
 
-            for (chunk in list) {
-                if (isStopped) break
-                val engine = tts ?: break
+                if (!ready || engine == null) {
+                    Log.e(TAG, "Голос ещё не готов или не загрузился")
+                    return@execute
+                }
 
-                val audio = engine.generate(text = chunk, sid = 0, speed = 1.0f)
-                if (isStopped || audio.samples.isEmpty()) break
+                requestAudioFocus()
 
-                playSamplesSync(audio.samples, audio.sampleRate)
+                for (chunk in splitText(prepared)) {
+                    if (currentGeneration != generation.get()) {
+                        break
+                    }
+
+                    Log.i(TAG, "Генерирую речь: $chunk")
+
+                    val audio = engine.generate(
+                        text = chunk,
+                        sid = 0,
+                        speed = 1.0f
+                    )
+
+                    if (currentGeneration != generation.get()) {
+                        break
+                    }
+
+                    if (audio.samples.isEmpty()) {
+                        Log.e(TAG, "Sherpa вернул пустой аудиомассив")
+                        continue
+                    }
+
+                    if (audio.sampleRate <= 0) {
+                        Log.e(TAG, "Некорректная частота: ${audio.sampleRate}")
+                        continue
+                    }
+
+                    playSamples(
+                        samples = audio.samples,
+                        sampleRate = audio.sampleRate,
+                        token = currentGeneration
+                    )
+                }
+
+            } catch (e: Throwable) {
+                Log.e(TAG, "Ошибка генерации или воспроизведения речи", e)
+
+            } finally {
+                if (currentGeneration == generation.get()) {
+                    abandonAudioFocus()
+                }
             }
-
-            mainHandler.postDelayed({ abandonFocus() }, 250L)
         }
     }
 
-    private fun playSamplesSync(samples: FloatArray, sampleRate: Int) {
+    private fun playSamples(
+        samples: FloatArray,
+        sampleRate: Int,
+        token: Int
+    ) {
+        var track: AudioTrack? = null
+
         try {
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(samples.size * 4)
+            if (token != generation.get()) return
+
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+
+            val bufferSize = samples.size * 4
+
+            track = AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSize)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
 
-            currentTrack = track
-            if (isStopped) {
-                track.release()
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                Log.e(TAG, "AudioTrack не инициализирован")
                 return
             }
 
-            track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-            track.play()
+            currentTrack = track
 
-            val durationMs = (samples.size * 1000L) / sampleRate
-            val startTime = System.currentTimeMillis()
-            while (!isStopped && System.currentTimeMillis() - startTime < durationMs) {
-                Thread.sleep(30)
+            if (token != generation.get()) {
+                return
             }
 
-            track.stop()
-            track.release()
-            if (currentTrack == track) currentTrack = null
-        } catch (_: Exception) {
+            val written = track.write(
+                samples,
+                0,
+                samples.size,
+                AudioTrack.WRITE_BLOCKING
+            )
+
+            if (written < 0) {
+                Log.e(TAG, "Ошибка записи AudioTrack: $written")
+                return
+            }
+
+            if (written != samples.size) {
+                Log.e(TAG, "Записано $written из ${samples.size} samples")
+                return
+            }
+
+            track.play()
+
+            val durationMs =
+                samples.size * 1000L / sampleRate
+
+            val timeoutMs = durationMs + 2000L
+            val startTime = System.currentTimeMillis()
+
+            while (token == generation.get()) {
+                val playedFrames = track.playbackHeadPosition
+
+                if (playedFrames >= samples.size) {
+                    break
+                }
+
+                if (System.currentTimeMillis() - startTime > timeoutMs) {
+                    Log.e(TAG, "Таймаут воспроизведения AudioTrack")
+                    break
+                }
+
+                Thread.sleep(20)
+            }
+
+            Log.i(TAG, "Воспроизведение завершено")
+
+        } catch (e: Throwable) {
+            Log.e(TAG, "Ошибка AudioTrack", e)
+
+        } finally {
+            try {
+                track?.let {
+                    if (it.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        it.stop()
+                    }
+                    it.release()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Ошибка освобождения AudioTrack", e)
+            }
+
+            if (currentTrack === track) {
+                currentTrack = null
+            }
         }
     }
 
     fun stop() {
-        isStopped = true
+        generation.incrementAndGet()
+
         try {
-            currentTrack?.pause()
-            currentTrack?.flush()
-            currentTrack?.stop()
-            currentTrack?.release()
-            currentTrack = null
-        } catch (_: Exception) {
+            currentTrack?.let {
+                it.pause()
+                it.flush()
+                it.stop()
+                it.release()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Ошибка остановки звука", e)
         }
-        abandonFocus()
+
+        currentTrack = null
+        abandonAudioFocus()
     }
 
     fun shutdown() {
         stop()
         executor.shutdownNow()
-        tts?.release()
+
+        try {
+            tts?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Ошибка освобождения Sherpa", e)
+        }
+
         tts = null
+        ready = false
     }
 }
