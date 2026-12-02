@@ -30,7 +30,7 @@ jobs:
           rm -rf app/src/main/assets/denis /tmp/denis_archive /tmp/denis_tmp
           mkdir -p app/src/main/assets/denis /tmp/denis_tmp
 
-          curl -L -f "https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models" -o /tmp/denis_archive
+          curl -L -f "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" -o /tmp/denis_archive
 
           if tar -xjf /tmp/denis_archive -C /tmp/denis_tmp 2>/dev/null || (bzip2 -dc /tmp/denis_archive 2>/dev/null | tar -xf - -C /tmp/denis_tmp 2>/dev/null); then
             echo "Распакован как tar.bz2"
