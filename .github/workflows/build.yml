@@ -39,7 +39,7 @@ jobs:
       - name: Download Denis TTS voice model
         run: |
           mkdir -p app/src/main/assets/denis
-          curl -fL --retry 3 -o denis.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium.tar.bz2
+          curl -fL --retry 3 -o denis.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
           tar -xjf denis.tar.bz2 --strip-components=1 -C app/src/main/assets/denis
           rm -f denis.tar.bz2
 
