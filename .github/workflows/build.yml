@@ -22,6 +22,8 @@ jobs:
           java-version: '17'
 
       - name: Download Sherpa and Denis from my Release
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -29,22 +31,52 @@ jobs:
           mkdir -p app/libs
           mkdir -p app/src/main/assets/denis
 
-          RELEASE_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/V1.0-voice"
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/V1.0-voice"
 
-          AAR_URL="${RELEASE_BASE}/sherpa-onnx-2.0.3.aar"
-          VOICE_URL="${RELEASE_BASE}/vits-piper-ru_RU-denis-medium.tar.bz2"
+          echo "Getting release asset information..."
+          curl -fLsS --retry 3 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "$API" -o release.json
+
+          AAR_ASSET_URL=$(jq -r '
+            .assets[]
+            | select(.name == "sherpa-onnx-2.0.3.aar")
+            | .url
+          ' release.json)
+
+          VOICE_ASSET_URL=$(jq -r '
+            .assets[]
+            | select(.name == "vits-piper-ru_RU-denis-medium.tar.bz2")
+            | .url
+          ' release.json)
+
+          if [ -z "$AAR_ASSET_URL" ] || [ "$AAR_ASSET_URL" = "null" ]; then
+            echo "ERROR: Sherpa AAR not found in release V1.0-voice."
+            jq -r '.assets[].name' release.json
+            exit 1
+          fi
+
+          if [ -z "$VOICE_ASSET_URL" ] || [ "$VOICE_ASSET_URL" = "null" ]; then
+            echo "ERROR: Denis voice archive not found in release V1.0-voice."
+            jq -r '.assets[].name' release.json
+            exit 1
+          fi
 
           echo "Downloading Sherpa AAR..."
-          curl -fL --retry 3 --retry-all-errors \
-            "$AAR_URL" \
+          curl -fLsS --retry 3 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/octet-stream" \
+            "$AAR_ASSET_URL" \
             -o app/libs/sherpa-onnx.aar
 
           echo "Downloading Denis voice..."
-          curl -fL --retry 3 --retry-all-errors \
-            "$VOICE_URL" \
+          curl -fLsS --retry 3 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/octet-stream" \
+            "$VOICE_ASSET_URL" \
             -o denis.tar.bz2
 
-          echo "Checking downloaded files..."
           test -s app/libs/sherpa-onnx.aar
           test -s denis.tar.bz2
 
@@ -53,7 +85,7 @@ jobs:
             --strip-components=1 \
             -C app/src/main/assets/denis
 
-          rm -f denis.tar.bz2
+          rm -f denis.tar.bz2 release.json
 
           echo "Checking voice files..."
           test -s app/src/main/assets/denis/ru_RU-denis-medium.onnx
