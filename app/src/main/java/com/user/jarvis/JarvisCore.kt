@@ -73,8 +73,6 @@ object JarvisCore {
         OfflineDialogEngine.init(appContext)
         if (tts == null) {
             tts = TextToSpeechManager(appContext)
-        } else {
-            tts?.reload()
         }
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
 
@@ -92,18 +90,24 @@ object JarvisCore {
     private fun ensureDenisVoiceAsync(appContext: Context) {
         if (downloadingVoice) return
         if (ModelFileManager.isDenisVoiceReady(appContext)) {
-            reloadVoice()
+            CrashLogger.log("Voice: локальный голос уже готов")
             return
         }
         downloadingVoice = true
         scope.launch(Dispatchers.IO) {
             try {
+                CrashLogger.log("Voice: начинаю загрузку из Releases")
                 updateStatus("Скачиваю голос Дениса из релизов...")
                 val ok = ModelFileManager.downloadAndInstallDenisVoice(appContext)
                 if (!ok) {
+                    CrashLogger.log("Voice: downloadAndInstallDenisVoice вернул false")
                     updateStatus("Не удалось загрузить голос Дениса")
+                } else {
+                    CrashLogger.log("Voice: голос из Releases установлен")
+                    updateStatus("Джарвис готов")
                 }
             } catch (e: Throwable) {
+                CrashLogger.log("Voice: ошибка загрузки: ${e.message}", e)
                 updateStatus("Ошибка загрузки голоса: ${e.message}")
             } finally {
                 downloadingVoice = false
