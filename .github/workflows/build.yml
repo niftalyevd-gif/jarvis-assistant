@@ -1,4 +1,3 @@
-
 name: Build APK
 
 on:
@@ -22,106 +21,70 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download Sherpa and Denis from Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download Sherpa and Denis from my Release
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p app/libs
           mkdir -p app/src/main/assets/denis
-          mkdir -p release-download
 
-          curl -fLsS \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest" \
-            -o release-download/release.json
+          RELEASE_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/V1.0-voice"
 
-          AAR_URLS=$(jq -r '
-            .assets[]
-            | select(.name | endswith(".aar"))
-            | select(.name | test("rknn"; "i") | not)
-            | .browser_download_url
-          ' release-download/release.json)
+          AAR_URL="${RELEASE_BASE}/sherpa-onnx-2.0.3.aar"
+          VOICE_URL="${RELEASE_BASE}/vits-piper-ru_RU-denis-medium.tar.bz2"
 
-          MODEL_URLS=$(jq -r '
-            .assets[]
-            | select(.name | test("denis"; "i"))
-            | select(.name | test("\\.(tar\\.bz2|zip)$"; "i"))
-            | .browser_download_url
-          ' release-download/release.json)
-
-          AAR_COUNT=$(printf '%s\n' "$AAR_URLS" | sed '/^$/d' | wc -l)
-          MODEL_COUNT=$(printf '%s\n' "$MODEL_URLS" | sed '/^$/d' | wc -l)
-
-          if [ "$AAR_COUNT" -ne 1 ]; then
-            echo "ERROR: Expected exactly one Sherpa AAR."
-            echo "Found: $AAR_COUNT"
-            exit 1
-          fi
-
-          if [ "$MODEL_COUNT" -ne 1 ]; then
-            echo "ERROR: Expected exactly one Denis model archive."
-            echo "Found: $MODEL_COUNT"
-            exit 1
-          fi
-
-          AAR_URL=$(printf '%s\n' "$AAR_URLS" | sed '/^$/d')
-          MODEL_URL=$(printf '%s\n' "$MODEL_URLS" | sed '/^$/d')
-
-          curl -fL --retry 3 \
+          echo "Downloading Sherpa AAR..."
+          curl -fL --retry 3 --retry-all-errors \
             "$AAR_URL" \
             -o app/libs/sherpa-onnx.aar
 
-          MODEL_NAME=$(basename "$MODEL_URL")
+          echo "Downloading Denis voice..."
+          curl -fL --retry 3 --retry-all-errors \
+            "$VOICE_URL" \
+            -o denis.tar.bz2
 
-          curl -fL --retry 3 \
-            "$MODEL_URL" \
-            -o "release-download/$MODEL_NAME"
+          echo "Checking downloaded files..."
+          test -s app/libs/sherpa-onnx.aar
+          test -s denis.tar.bz2
 
-          mkdir -p release-download/model-unpacked
+          echo "Extracting Denis voice..."
+          tar -xjf denis.tar.bz2 \
+            --strip-components=1 \
+            -C app/src/main/assets/denis
 
-          case "$MODEL_NAME" in
-            *.tar.bz2)
-              tar -xjf "release-download/$MODEL_NAME" \
-                -C release-download/model-unpacked
-              ;;
-            *.zip)
-              unzip -q "release-download/$MODEL_NAME" \
-                -d release-download/model-unpacked
-              ;;
-            *)
-              echo "ERROR: Unsupported model archive."
-              exit 1
-              ;;
-          esac
+          rm -f denis.tar.bz2
 
-          MODEL_FILE=$(find release-download/model-unpacked \
-            -type f \
-            -name 'ru_RU-denis-medium.onnx' \
-            -print -quit)
-
-          if [ -z "$MODEL_FILE" ]; then
-            echo "ERROR: Denis ONNX model was not found."
-            exit 1
-          fi
-
-          MODEL_DIR=$(dirname "$MODEL_FILE")
-
-          cp -a "$MODEL_DIR"/. \
-            app/src/main/assets/denis/
-
-          test -f app/src/main/assets/denis/ru_RU-denis-medium.onnx
-          test -f app/src/main/assets/denis/tokens.txt
+          echo "Checking voice files..."
+          test -s app/src/main/assets/denis/ru_RU-denis-medium.onnx
+          test -s app/src/main/assets/denis/tokens.txt
           test -d app/src/main/assets/denis/espeak-ng-data
 
           echo "Sherpa and Denis voice are ready."
 
-      - name: Accept Android SDK licenses
+      - name: Fix ONNX conflict in Sherpa AAR
+        shell: bash
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          set -euo pipefail
+
+          cd app/libs
+          mkdir -p temp_aar
+          unzip -q sherpa-onnx.aar -d temp_aar
+
+          rm -f temp_aar/jni/arm64-v8a/libonnxruntime.so
+          rm -f temp_aar/jni/armeabi-v7a/libonnxruntime.so
+          rm -f temp_aar/jni/x86/libonnxruntime.so
+          rm -f temp_aar/jni/x86_64/libonnxruntime.so
+
+          cd temp_aar
+          zip -r -q ../sherpa-onnx-fixed.aar .
+          cd ..
+
+          mv sherpa-onnx-fixed.aar sherpa-onnx.aar
+          rm -rf temp_aar
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
       - name: Install Android SDK packages
         run: |
