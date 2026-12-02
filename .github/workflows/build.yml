@@ -19,19 +19,32 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
+      - name: Download official sherpa-onnx.aar
+        run: |
+          mkdir -p app/libs
+          curl -L -f "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar" -o app/libs/sherpa-onnx.aar
+          ls -lh app/libs/sherpa-onnx.aar
+
       - name: Download and extract Denis voice into assets
         run: |
-          rm -rf app/src/main/assets/denis /tmp/denis.tar.bz2 /tmp/denis_tmp
+          rm -rf app/src/main/assets/denis /tmp/denis_archive /tmp/denis_tmp
           mkdir -p app/src/main/assets/denis /tmp/denis_tmp
 
-          curl -L -f "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" -o /tmp/denis.tar.bz2
-          tar -xjf /tmp/denis.tar.bz2 -C /tmp/denis_tmp || (bzip2 -dc /tmp/denis.tar.bz2 | tar -xf - -C /tmp/denis_tmp)
+          curl -L -f "https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models" -o /tmp/denis_archive
 
-          SRC_DIR="/tmp/denis_tmp"
-          SUBDIRS=$(find /tmp/denis_tmp -mindepth 1 -maxdepth 1 -type d ! -name "__MACOSX")
-          if [ "$(echo "$SUBDIRS" | wc -l)" -eq 1 ] && [ ! -f "/tmp/denis_tmp/ru_RU-denis-medium.onnx" ]; then
-            SRC_DIR="$SUBDIRS"
+          if tar -xjf /tmp/denis_archive -C /tmp/denis_tmp 2>/dev/null || (bzip2 -dc /tmp/denis_archive 2>/dev/null | tar -xf - -C /tmp/denis_tmp 2>/dev/null); then
+            echo "Распакован как tar.bz2"
+          elif tar -xzf /tmp/denis_archive -C /tmp/denis_tmp 2>/dev/null; then
+            echo "Распакован как tar.gz"
+          elif unzip -q /tmp/denis_archive -d /tmp/denis_tmp 2>/dev/null; then
+            echo "Распакован как zip"
+          else
+            echo "Не удалось распаковать архив голоса"
+            exit 1
           fi
+
+          INNER_DIR=$(find /tmp/denis_tmp -name "tokens.txt" -exec dirname {} \; | head -n 1)
+          SRC_DIR="${INNER_DIR:-/tmp/denis_tmp}"
 
           cp -r "$SRC_DIR"/* app/src/main/assets/denis/
           rm -f app/src/main/assets/denis/.gitkeep
