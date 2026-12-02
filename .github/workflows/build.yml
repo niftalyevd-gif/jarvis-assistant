@@ -1,119 +1,50 @@
-name: Build APK
+name: Build Debug APK
 
 on:
   push:
+    branches: [ "**" ]
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
 
     steps:
-      - name: Check out code
+      - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '17'
+          java-version: "17"
+          distribution: "temurin"
 
-      - name: Download Sherpa and Denis from my Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+      - name: Download and extract Denis voice into assets
         run: |
-          set -euo pipefail
+          rm -rf app/src/main/assets/denis /tmp/denis.tar.bz2 /tmp/denis_tmp
+          mkdir -p app/src/main/assets/denis /tmp/denis_tmp
 
-          mkdir -p app/libs
-          mkdir -p app/src/main/assets/denis
+          curl -L -f "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" -o /tmp/denis.tar.bz2
+          tar -xjf /tmp/denis.tar.bz2 -C /tmp/denis_tmp || (bzip2 -dc /tmp/denis.tar.bz2 | tar -xf - -C /tmp/denis_tmp)
 
-          API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/V1.0-voice"
-
-          echo "Getting release asset information..."
-          curl -fLsS --retry 3 \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "$API" -o release.json
-
-          AAR_ASSET_URL=$(jq -r '
-            .assets[]
-            | select(.name == "sherpa-onnx-2.0.3.aar")
-            | .url
-          ' release.json)
-
-          VOICE_ASSET_URL=$(jq -r '
-            .assets[]
-            | select(.name == "vits-piper-ru_RU-denis-medium.tar.bz2")
-            | .url
-          ' release.json)
-
-          if [ -z "$AAR_ASSET_URL" ] || [ "$AAR_ASSET_URL" = "null" ]; then
-            echo "ERROR: Sherpa AAR not found in release V1.0-voice."
-            jq -r '.assets[].name' release.json
-            exit 1
+          SRC_DIR="/tmp/denis_tmp"
+          SUBDIRS=$(find /tmp/denis_tmp -mindepth 1 -maxdepth 1 -type d ! -name "__MACOSX")
+          if [ "$(echo "$SUBDIRS" | wc -l)" -eq 1 ] && [ ! -f "/tmp/denis_tmp/ru_RU-denis-medium.onnx" ]; then
+            SRC_DIR="$SUBDIRS"
           fi
 
-          if [ -z "$VOICE_ASSET_URL" ] || [ "$VOICE_ASSET_URL" = "null" ]; then
-            echo "ERROR: Denis voice archive not found in release V1.0-voice."
-            jq -r '.assets[].name' release.json
-            exit 1
-          fi
+          cp -r "$SRC_DIR"/* app/src/main/assets/denis/
+          rm -f app/src/main/assets/denis/.gitkeep
+          ls -la app/src/main/assets/denis
 
-          echo "Downloading original Sherpa AAR..."
-          curl -fLsS --retry 3 \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/octet-stream" \
-            "$AAR_ASSET_URL" \
-            -o app/libs/sherpa-onnx.aar
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
 
-          echo "Downloading Denis voice..."
-          curl -fLsS --retry 3 \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/octet-stream" \
-            "$VOICE_ASSET_URL" \
-            -o denis.tar.bz2
-
-          test -s app/libs/sherpa-onnx.aar
-          test -s denis.tar.bz2
-
-          echo "Checking AAR archive..."
-          unzip -t app/libs/sherpa-onnx.aar
-
-          echo "Extracting Denis voice..."
-          tar -xjf denis.tar.bz2 \
-            --strip-components=1 \
-            -C app/src/main/assets/denis
-
-          rm -f denis.tar.bz2 release.json
-
-          echo "Checking voice files..."
-          test -s app/src/main/assets/denis/ru_RU-denis-medium.onnx
-          test -s app/src/main/assets/denis/tokens.txt
-          test -d app/src/main/assets/denis/espeak-ng-data
-
-          echo "Sherpa and Denis voice are ready."
-
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-
-      - name: Install Android SDK packages
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build debug APK
-        run: gradle assembleDebug
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-debug-apk
+          name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
