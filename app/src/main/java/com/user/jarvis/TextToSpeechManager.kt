@@ -75,9 +75,10 @@ private fun saveTtsLog(
                 Log.i(TAG, "Голос Дениса успешно загружен")
 
             } catch (e: Throwable) {
-                ready = false
-                Log.e(TAG, "Не удалось загрузить голос Дениса", e)
-            }
+    ready = false
+    Log.e(TAG, "Не удалось загрузить голос Дениса", e)
+    saveTtsLog("Не удалось загрузить голос Дениса", e)
+}
         }
     }
 
