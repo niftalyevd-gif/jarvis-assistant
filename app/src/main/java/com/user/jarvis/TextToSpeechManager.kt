@@ -3,71 +3,56 @@ package com.user.jarvis
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import java.util.Locale
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.util.concurrent.Executors
 
 class TextToSpeechManager(context: Context) {
 
-    private val smoothPauses = true
     private val maxChunkLength = 220
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
 
+    @Volatile
     private var ready = false
-    private var tts: TextToSpeech? = null
+    @Volatile
+    private var isStopped = false
+
+    private var tts: OfflineTts? = null
+    private var currentTrack: AudioTrack? = null
     private var focusRequest: AudioFocusRequest? = null
 
     init {
-        tts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
+        executor.execute {
+            try {
+                val config = OfflineTtsConfig(
+                    model = OfflineTtsModelConfig(
+                        vits = OfflineTtsVitsModelConfig(
+                            model = "denis/ru_RU-denis-medium.onnx",
+                            tokens = "denis/tokens.txt",
+                            dataDir = "denis/espeak-ng-data"
+                        ),
+                        numThreads = 2,
+                        debug = false
+                    )
+                )
+                tts = OfflineTts(assetManager = appContext.assets, config = config)
                 ready = true
-                configureVoice()
+            } catch (e: Exception) {
+                CrashLogger.log("ОШИБКА ИНИЦИАЛИЗАЦИИ ГОЛОСА ДЕНИСА", e)
             }
         }
-    }
-
-    private fun configureVoice() {
-        val engine = tts ?: return
-        engine.language = Locale("ru", "RU")
-
-        val ruVoices = engine.voices?.filter { it.locale.language == "ru" }.orEmpty()
-        val maleVoice = ruVoices
-            .filter { v ->
-                v.name.contains("rud", ignoreCase = true) ||
-                    v.name.contains("male", ignoreCase = true) ||
-                    v.features?.any { it.contains("male", ignoreCase = true) } == true
-            }
-            .maxByOrNull { it.quality }
-        val chosen = maleVoice ?: ruVoices.maxByOrNull { it.quality }
-        if (chosen != null) {
-            engine.voice = chosen
-        }
-
-        engine.setPitch(1.0f)
-        engine.setSpeechRate(1.0f)
-
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
-
-            override fun onDone(utteranceId: String?) {
-                if (utteranceId?.endsWith("_last") == true) {
-                    mainHandler.postDelayed({ abandonFocus() }, 250L)
-                }
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                mainHandler.post { abandonFocus() }
-            }
-        })
     }
 
     private fun requestDuckFocus() {
@@ -110,12 +95,11 @@ class TextToSpeechManager(context: Context) {
 
     private fun prepare(text: String): String {
         var t = text.replace("\n", " ")
-        if (smoothPauses) {
-            t = t.replace("...", " ")
-                .replace("…", " ")
-                .replace(Regex("[,;:!—–]"), " ")
-        }
-        t = t.replace(Regex("\\s+"), " ").trim()
+            .replace("...", " ")
+            .replace("…", " ")
+            .replace(Regex("[*#_~`]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
         if (t.isEmpty()) return t
         if (!t.endsWith(".") && !t.endsWith("?") && !t.endsWith("!")) {
             t += "."
@@ -141,30 +125,91 @@ class TextToSpeechManager(context: Context) {
     }
 
     fun speak(text: String, languageTag: String = "ru-RU") {
-        val engine = tts ?: return
-        if (!ready) return
-
         val prepared = prepare(text)
         if (prepared.isEmpty()) return
 
-        requestDuckFocus()
+        stop()
+        isStopped = false
 
-        val list = chunks(prepared)
-        list.forEachIndexed { index, chunk ->
-            val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val suffix = if (index == list.lastIndex) "_last" else ""
-            engine.speak(chunk, queueMode, Bundle(), "jarvis_${index}$suffix")
+        executor.execute {
+            if (!ready || tts == null || isStopped) return@execute
+
+            requestDuckFocus()
+            val list = chunks(prepared)
+
+            for (chunk in list) {
+                if (isStopped) break
+                val engine = tts ?: break
+
+                val audio = engine.generate(text = chunk, sid = 0, speed = 1.0f)
+                if (isStopped || audio.samples.isEmpty()) break
+
+                playSamplesSync(audio.samples, audio.sampleRate)
+            }
+
+            mainHandler.postDelayed({ abandonFocus() }, 250L)
+        }
+    }
+
+    private fun playSamplesSync(samples: FloatArray, sampleRate: Int) {
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(samples.size * 4)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+
+            currentTrack = track
+            if (isStopped) {
+                track.release()
+                return
+            }
+
+            track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+            track.play()
+
+            val durationMs = (samples.size * 1000L) / sampleRate
+            val startTime = System.currentTimeMillis()
+            while (!isStopped && System.currentTimeMillis() - startTime < durationMs) {
+                Thread.sleep(30)
+            }
+
+            track.stop()
+            track.release()
+            if (currentTrack == track) currentTrack = null
+        } catch (_: Exception) {
         }
     }
 
     fun stop() {
-        tts?.stop()
+        isStopped = true
+        try {
+            currentTrack?.pause()
+            currentTrack?.flush()
+            currentTrack?.stop()
+            currentTrack?.release()
+            currentTrack = null
+        } catch (_: Exception) {
+        }
         abandonFocus()
     }
 
     fun shutdown() {
-        tts?.stop()
-        abandonFocus()
-        tts?.shutdown()
+        stop()
+        executor.shutdownNow()
+        tts?.release()
+        tts = null
     }
 }
