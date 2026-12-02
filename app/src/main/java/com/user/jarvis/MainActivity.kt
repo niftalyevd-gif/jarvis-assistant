@@ -141,7 +141,36 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            settingsButton?.setOnClickListener { showSettingsBottomSheet() }
+            settingsButton?.setOnClickListener
+            { showSettingsBottomSheet() }
+           
+            settingsButton?.setOnLongClickListener {
+         androidx.appcompat.app.AlertDialog.Builder(this)
+        .setTitle("Журнал Jarvis")
+        .setMessage(CrashLogger.getLog())
+        .setPositiveButton("Закрыть", null)
+        .setNeutralButton("Копировать") { _, _ ->
+            val clipboard = getSystemService(
+                Context.CLIPBOARD_SERVICE
+            ) as android.content.ClipboardManager
+
+            val clip = android.content.ClipData.newPlainText(
+                "Jarvis log",
+                CrashLogger.getLog()
+            )
+
+            clipboard.setPrimaryClip(clip)
+
+            Toast.makeText(
+                this,
+                "Журнал скопирован",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        .show()
+
+    true
+            }
             
             setupKeyboardListener()
 
