@@ -3,31 +3,14 @@ package com.user.jarvis
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.BufferedInputStream
 import java.io.File
-import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
 
-/**
- * Находит файл модели Gemma и управляет загрузкой/распаковкой голоса Дениса из GitHub Releases.
- */
 object ModelFileManager {
 
     private const val MODEL_FILE_NAME = "model.task"
     private val APP_EXTENSIONS = listOf("task", "bin", "litertlm")
     private val SHARED_EXTENSIONS = listOf("task", "litertlm")
     private const val MIN_SIZE_BYTES = 50L * 1024 * 1024
-
-    private const val DENIS_DIR_NAME = "denis"
-    private const val DENIS_MODEL_FILE = "ru_RU-denis-medium.onnx"
-    private const val DENIS_TOKENS_FILE = "tokens.txt"
-    private const val DENIS_DATA_DIR = "espeak-ng-data"
-
-    // Замени на прямую ссылку на .zip файл в твоём GitHub Release
-    private const val DENIS_RELEASE_URL =
-        "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2"
 
     private fun searchDirs(context: Context): List<File> =
         listOfNotNull(context.filesDir, context.getExternalFilesDir(null))
@@ -61,10 +44,6 @@ object ModelFileManager {
 
     fun modelReady(context: Context): Boolean = findExisting(context) != null
 
-    /**
-     * Ищет файл модели в общих папках телефона (Download и т.д.).
-     * Нужен доступ «ко всем файлам». Вызывать НЕ из главного потока.
-     */
     fun findInSharedStorage(): File? {
         val root = Environment.getExternalStorageDirectory()
         val result = LinkedHashMap<String, File>()
@@ -89,7 +68,6 @@ object ModelFileManager {
         return pickBest(result.values.toList())
     }
 
-    /** Копирует найденную модель в папку приложения (через временный файл, чтобы не остался обрубок). */
     fun copyIntoApp(context: Context, source: File): Boolean {
         return try {
             val target = File(context.filesDir, MODEL_FILE_NAME)
@@ -104,7 +82,6 @@ object ModelFileManager {
         }
     }
 
-    /** Импортирует файл модели по Uri из системного диалога выбора файла. */
     fun importModel(context: Context, sourceUri: Uri): Boolean {
         return try {
             val target = File(context.filesDir, MODEL_FILE_NAME)
@@ -116,100 +93,6 @@ object ModelFileManager {
             modelReady(context)
         } catch (_: Exception) {
             false
-        }
-    }
-
-    fun denisVoiceDir(context: Context): File =
-        File(context.filesDir, DENIS_DIR_NAME)
-
-    fun isDenisVoiceReady(context: Context): Boolean {
-        val dir = denisVoiceDir(context)
-        val model = File(dir, DENIS_MODEL_FILE)
-        val tokens = File(dir, DENIS_TOKENS_FILE)
-        val dataDir = File(dir, DENIS_DATA_DIR)
-        return model.exists() && model.length() > 0 &&
-            tokens.exists() && tokens.length() > 0 &&
-            dataDir.exists() && dataDir.isDirectory
-    }
-
-    /**
-     * Скачивает архив голоса Дениса из GitHub Releases и распаковывает в filesDir/denis.
-     * Вызывать НЕ из главного потока (например, внутри Dispatchers.IO).
-     */
-    fun downloadAndInstallDenisVoice(context: Context): Boolean {
-        val targetDir = denisVoiceDir(context)
-        val zipFile = File(context.cacheDir, "denis_release.zip")
-        val tempExtractDir = File(context.cacheDir, "denis_extract_tmp")
-
-        return try {
-            val client = OkHttpClient.Builder()
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(120, TimeUnit.SECONDS)
-                .build()
-
-            val request = Request.Builder()
-                .url(DENIS_RELEASE_URL)
-                .header("User-Agent", "JarvisApp")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return false
-                val body = response.body ?: return false
-                zipFile.outputStream().use { out ->
-                    body.byteStream().copyTo(out)
-                }
-            }
-
-            if (!zipFile.exists() || zipFile.length() == 0L) return false
-
-            tempExtractDir.deleteRecursively()
-            tempExtractDir.mkdirs()
-
-            ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    val outFile = File(tempExtractDir, entry.name)
-                    if (!outFile.canonicalPath.startsWith(tempExtractDir.canonicalPath + File.separator)) {
-                        throw SecurityException("Некорректный путь в архиве: ${entry.name}")
-                    }
-                    if (entry.isDirectory) {
-                        outFile.mkdirs()
-                    } else {
-                        outFile.parentFile?.mkdirs()
-                        outFile.outputStream().use { fos -> zis.copyTo(fos) }
-                    }
-                    zis.closeEntry()
-                    entry = zis.nextEntry
-                }
-            }
-
-            val rootChildren = tempExtractDir.listFiles()?.filter { it.name != "__MACOSX" } ?: emptyList()
-            val sourceRoot = if (
-                rootChildren.size == 1 &&
-                rootChildren[0].isDirectory &&
-                !File(tempExtractDir, DENIS_MODEL_FILE).exists()
-            ) {
-                rootChildren[0]
-            } else {
-                tempExtractDir
-            }
-
-            targetDir.deleteRecursively()
-            targetDir.mkdirs()
-            sourceRoot.copyRecursively(targetDir, overwrite = true)
-
-            val ok = isDenisVoiceReady(context)
-            if (ok) {
-                JarvisCore.reloadVoice()
-            }
-            ok
-        } catch (_: Exception) {
-            false
-        } finally {
-            zipFile.delete()
-            tempExtractDir.deleteRecursively()
         }
     }
 }
