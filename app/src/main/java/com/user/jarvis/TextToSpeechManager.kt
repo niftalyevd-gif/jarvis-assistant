@@ -1,4 +1,3 @@
-
 package com.user.jarvis
 
 import android.content.Context
@@ -13,21 +12,19 @@ import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 class TextToSpeechManager(context: Context) {
 
     companion object {
-    private const val TAG = "JarvisVoice"
-}
-
-private fun saveTtsLog(
-    message: String,
-    error: Throwable? = null
-) {
-    CrashLogger.log("TTS: $message", error)
-}
+        private const val TAG = "JarvisVoice"
+        private const val VOICE_DIR_NAME = "denis"
+        private const val MODEL_FILE = "ru_RU-denis-medium.onnx"
+        private const val TOKENS_FILE = "tokens.txt"
+        private const val DATA_DIR = "espeak-ng-data"
+    }
 
     private val appContext = context.applicationContext
     private val audioManager =
@@ -48,37 +45,79 @@ private fun saveTtsLog(
     private var focusRequest: AudioFocusRequest? = null
 
     init {
-        executor.execute {
-            try {
-                Log.i(TAG, "Начинаю загрузку голоса Дениса")
+        reload()
+    }
 
+    private fun saveTtsLog(message: String, error: Throwable? = null) {
+        CrashLogger.log("TTS: $message", error)
+    }
+
+    /**
+     * Вызывай после скачивания/распаковки голоса из GitHub Releases,
+     * чтобы переинициализировать движок без перезапуска процесса.
+     */
+    fun reload() {
+        executor.execute {
+            initEngineInternal()
+        }
+    }
+
+    private fun hasLocalVoiceFiles(dir: File): Boolean {
+        val model = File(dir, MODEL_FILE)
+        val tokens = File(dir, TOKENS_FILE)
+        val dataDir = File(dir, DATA_DIR)
+        return model.exists() && model.length() > 0 &&
+            tokens.exists() && tokens.length() > 0 &&
+            dataDir.exists() && dataDir.isDirectory
+    }
+
+    private fun initEngineInternal() {
+        try {
+            ready = false
+            tts?.release()
+            tts = null
+
+            val localDir = File(appContext.filesDir, VOICE_DIR_NAME)
+
+            val engine = if (hasLocalVoiceFiles(localDir)) {
+                Log.i(TAG, "Загружаю голос Дениса из локального хранилища: ${localDir.absolutePath}")
                 val config = OfflineTtsConfig(
                     model = OfflineTtsModelConfig(
                         vits = OfflineTtsVitsModelConfig(
-                            model = "denis/ru_RU-denis-medium.onnx",
-                            tokens = "denis/tokens.txt",
-                            dataDir = "denis/espeak-ng-data"
+                            model = File(localDir, MODEL_FILE).absolutePath,
+                            tokens = File(localDir, TOKENS_FILE).absolutePath,
+                            dataDir = File(localDir, DATA_DIR).absolutePath
                         ),
                         numThreads = 2,
                         debug = false
                     )
                 )
-
-                val engine = OfflineTts(
-                    assetManager = appContext.assets,
-                    config = config
+                OfflineTts(config = config)
+            } else {
+                Log.i(TAG, "Локальные файлы голоса не найдены, пробую assets/$VOICE_DIR_NAME")
+                val config = OfflineTtsConfig(
+                    model = OfflineTtsModelConfig(
+                        vits = OfflineTtsVitsModelConfig(
+                            model = "$VOICE_DIR_NAME/$MODEL_FILE",
+                            tokens = "$VOICE_DIR_NAME/$TOKENS_FILE",
+                            dataDir = "$VOICE_DIR_NAME/$DATA_DIR"
+                        ),
+                        numThreads = 2,
+                        debug = false
+                    )
                 )
+                OfflineTts(assetManager = appContext.assets, config = config)
+            }
 
-                tts = engine
-                ready = true
-
-                Log.i(TAG, "Голос Дениса успешно загружен")
-
-            } catch (e: Throwable) {
-    ready = false
-    Log.e(TAG, "Не удалось загрузить голос Дениса", e)
-    saveTtsLog("Не удалось загрузить голос Дениса", e)
-}
+            tts = engine
+            ready = true
+            Log.i(TAG, "Голос Дениса успешно загружен")
+            saveTtsLog("Голос Дениса успешно загружен")
+        } catch (e: Throwable) {
+            ready = false
+            tts = null
+            Log.e(TAG, "Не удалось загрузить голос Дениса", e)
+            saveTtsLog("Не удалось загрузить голос Дениса", e)
         }
     }
 
@@ -99,7 +138,6 @@ private fun saveTtsLog(
 
                 focusRequest = request
                 audioManager.requestAudioFocus(request)
-
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.requestAudioFocus(
@@ -190,8 +228,8 @@ private fun saveTtsLog(
             return
         }
 
+        // Сначала прерываем прошлую озвучку, затем берём актуальный generation
         stop()
-
         val currentGeneration = generation.get()
 
         executor.execute {
@@ -201,12 +239,11 @@ private fun saveTtsLog(
                 }
 
                 val engine = tts
-
                 if (!ready || engine == null) {
-    Log.e(TAG, "Голос ещё не готов или не загрузился")
-    saveTtsLog("Голос ещё не готов или не загрузился")
-    return@execute
-}
+                    Log.e(TAG, "Голос ещё не готов или не загрузился")
+                    saveTtsLog("Голос ещё не готов или не загрузился")
+                    return@execute
+                }
 
                 requestAudioFocus()
 
@@ -243,10 +280,9 @@ private fun saveTtsLog(
                         token = currentGeneration
                     )
                 }
-
             } catch (e: Throwable) {
                 Log.e(TAG, "Ошибка генерации или воспроизведения речи", e)
-
+                saveTtsLog("Ошибка генерации или воспроизведения речи", e)
             } finally {
                 if (currentGeneration == generation.get()) {
                     abandonAudioFocus()
@@ -276,7 +312,12 @@ private fun saveTtsLog(
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .build()
 
-            val bufferSize = samples.size * 4
+            val minBuffer = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_FLOAT
+            )
+            val bufferSize = maxOf(minBuffer, samples.size * 4)
 
             track = AudioTrack.Builder()
                 .setAudioAttributes(attributes)
@@ -315,15 +356,12 @@ private fun saveTtsLog(
 
             track.play()
 
-            val durationMs =
-                samples.size * 1000L / sampleRate
-
+            val durationMs = samples.size * 1000L / sampleRate
             val timeoutMs = durationMs + 2000L
             val startTime = System.currentTimeMillis()
 
             while (token == generation.get()) {
                 val playedFrames = track.playbackHeadPosition
-
                 if (playedFrames >= samples.size) {
                     break
                 }
@@ -338,10 +376,9 @@ private fun saveTtsLog(
 
             Log.i(TAG, "Воспроизведение завершено")
             saveTtsLog("Воспроизведение завершено")
-
         } catch (e: Throwable) {
             Log.e(TAG, "Ошибка AudioTrack", e)
-
+            saveTtsLog("Ошибка AudioTrack", e)
         } finally {
             try {
                 track?.let {
