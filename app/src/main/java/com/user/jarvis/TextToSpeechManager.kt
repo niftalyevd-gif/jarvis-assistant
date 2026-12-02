@@ -203,9 +203,10 @@ private fun saveTtsLog(
                 val engine = tts
 
                 if (!ready || engine == null) {
-                    Log.e(TAG, "Голос ещё не готов или не загрузился")
-                    return@execute
-                }
+    Log.e(TAG, "Голос ещё не готов или не загрузился")
+    saveTtsLog("Голос ещё не готов или не загрузился")
+    return@execute
+}
 
                 requestAudioFocus()
 
