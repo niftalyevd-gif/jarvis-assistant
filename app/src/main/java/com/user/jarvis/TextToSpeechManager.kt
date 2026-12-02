@@ -52,10 +52,6 @@ class TextToSpeechManager(context: Context) {
         CrashLogger.log("TTS: $message", error)
     }
 
-    /**
-     * Вызывай после скачивания/распаковки голоса из GitHub Releases,
-     * чтобы переинициализировать движок без перезапуска процесса.
-     */
     fun reload() {
         executor.execute {
             initEngineInternal()
@@ -81,6 +77,7 @@ class TextToSpeechManager(context: Context) {
 
             val engine = if (hasLocalVoiceFiles(localDir)) {
                 Log.i(TAG, "Загружаю голос Дениса из локального хранилища: ${localDir.absolutePath}")
+                saveTtsLog("Загрузка голоса из локальной папки ${localDir.absolutePath}")
                 val config = OfflineTtsConfig(
                     model = OfflineTtsModelConfig(
                         vits = OfflineTtsVitsModelConfig(
@@ -95,6 +92,7 @@ class TextToSpeechManager(context: Context) {
                 OfflineTts(config = config)
             } else {
                 Log.i(TAG, "Локальные файлы голоса не найдены, пробую assets/$VOICE_DIR_NAME")
+                saveTtsLog("Локальной папки нет, загрузка из assets/$VOICE_DIR_NAME")
                 val config = OfflineTtsConfig(
                     model = OfflineTtsModelConfig(
                         vits = OfflineTtsVitsModelConfig(
@@ -117,7 +115,7 @@ class TextToSpeechManager(context: Context) {
             ready = false
             tts = null
             Log.e(TAG, "Не удалось загрузить голос Дениса", e)
-            saveTtsLog("Не удалось загрузить голос Дениса", e)
+            saveTtsLog("Не удалось загрузить голос Дениса: ${e.message}", e)
         }
     }
 
@@ -148,6 +146,7 @@ class TextToSpeechManager(context: Context) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка получения аудиофокуса", e)
+            saveTtsLog("Ошибка получения аудиофокуса: ${e.message}", e)
         }
     }
 
@@ -225,23 +224,25 @@ class TextToSpeechManager(context: Context) {
 
         if (prepared.isBlank()) {
             Log.w(TAG, "Пустой текст для озвучки")
+            saveTtsLog("Пустой текст для озвучки")
             return
         }
 
-        // Сначала прерываем прошлую озвучку, затем берём актуальный generation
         stop()
         val currentGeneration = generation.get()
+        saveTtsLog("speak() вызван (gen=$currentGeneration): $prepared")
 
         executor.execute {
             try {
                 if (currentGeneration != generation.get()) {
+                    saveTtsLog("Отмена озвучки: устарел generation ($currentGeneration != ${generation.get()})")
                     return@execute
                 }
 
                 val engine = tts
                 if (!ready || engine == null) {
                     Log.e(TAG, "Голос ещё не готов или не загрузился")
-                    saveTtsLog("Голос ещё не готов или не загрузился")
+                    saveTtsLog("Голос ещё не готов или не загрузился (ready=$ready, engineNull=${engine == null})")
                     return@execute
                 }
 
@@ -249,10 +250,12 @@ class TextToSpeechManager(context: Context) {
 
                 for (chunk in splitText(prepared)) {
                     if (currentGeneration != generation.get()) {
+                        saveTtsLog("Прерван цикл чанков по generation")
                         break
                     }
 
                     Log.i(TAG, "Генерирую речь: $chunk")
+                    saveTtsLog("Генерация речи: $chunk")
 
                     val audio = engine.generate(
                         text = chunk,
@@ -261,19 +264,23 @@ class TextToSpeechManager(context: Context) {
                     )
 
                     if (currentGeneration != generation.get()) {
+                        saveTtsLog("Прерван после generate по generation")
                         break
                     }
 
                     if (audio.samples.isEmpty()) {
                         Log.e(TAG, "Sherpa вернул пустой аудиомассив")
+                        saveTtsLog("Sherpa вернул пустой аудиомассив")
                         continue
                     }
 
                     if (audio.sampleRate <= 0) {
                         Log.e(TAG, "Некорректная частота: ${audio.sampleRate}")
+                        saveTtsLog("Некорректная частота: ${audio.sampleRate}")
                         continue
                     }
 
+                    saveTtsLog("Синтезировано сэмплов=${audio.samples.size}, rate=${audio.sampleRate}")
                     playSamples(
                         samples = audio.samples,
                         sampleRate = audio.sampleRate,
@@ -282,7 +289,7 @@ class TextToSpeechManager(context: Context) {
                 }
             } catch (e: Throwable) {
                 Log.e(TAG, "Ошибка генерации или воспроизведения речи", e)
-                saveTtsLog("Ошибка генерации или воспроизведения речи", e)
+                saveTtsLog("Ошибка генерации или воспроизведения речи: ${e.message}", e)
             } finally {
                 if (currentGeneration == generation.get()) {
                     abandonAudioFocus()
@@ -299,7 +306,10 @@ class TextToSpeechManager(context: Context) {
         var track: AudioTrack? = null
 
         try {
-            if (token != generation.get()) return
+            if (token != generation.get()) {
+                saveTtsLog("playSamples прерван до создания AudioTrack")
+                return
+            }
 
             val attributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -328,12 +338,14 @@ class TextToSpeechManager(context: Context) {
 
             if (track.state != AudioTrack.STATE_INITIALIZED) {
                 Log.e(TAG, "AudioTrack не инициализирован")
+                saveTtsLog("AudioTrack не инициализирован (state=${track.state})")
                 return
             }
 
             currentTrack = track
 
             if (token != generation.get()) {
+                saveTtsLog("playSamples прерван после создания AudioTrack")
                 return
             }
 
@@ -346,15 +358,18 @@ class TextToSpeechManager(context: Context) {
 
             if (written < 0) {
                 Log.e(TAG, "Ошибка записи AudioTrack: $written")
+                saveTtsLog("Ошибка записи AudioTrack: $written")
                 return
             }
 
             if (written != samples.size) {
                 Log.e(TAG, "Записано $written из ${samples.size} samples")
+                saveTtsLog("Записано $written из ${samples.size} samples")
                 return
             }
 
             track.play()
+            saveTtsLog("AudioTrack запущен (playState=${track.playState})")
 
             val durationMs = samples.size * 1000L / sampleRate
             val timeoutMs = durationMs + 2000L
@@ -368,6 +383,7 @@ class TextToSpeechManager(context: Context) {
 
                 if (System.currentTimeMillis() - startTime > timeoutMs) {
                     Log.e(TAG, "Таймаут воспроизведения AudioTrack")
+                    saveTtsLog("Таймаут воспроизведения AudioTrack (played=$playedFrames / ${samples.size})")
                     break
                 }
 
@@ -378,7 +394,7 @@ class TextToSpeechManager(context: Context) {
             saveTtsLog("Воспроизведение завершено")
         } catch (e: Throwable) {
             Log.e(TAG, "Ошибка AudioTrack", e)
-            saveTtsLog("Ошибка AudioTrack", e)
+            saveTtsLog("Ошибка AudioTrack: ${e.message}", e)
         } finally {
             try {
                 track?.let {
