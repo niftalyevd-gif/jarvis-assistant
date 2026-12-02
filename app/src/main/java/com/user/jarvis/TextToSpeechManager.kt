@@ -19,8 +19,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class TextToSpeechManager(context: Context) {
 
     companion object {
-        private const val TAG = "JarvisVoice"
-    }
+    private const val TAG = "JarvisVoice"
+}
+
+private fun saveTtsLog(
+    message: String,
+    error: Throwable? = null
+) {
+    CrashLogger.log("TTS: $message", error)
+}
 
     private val appContext = context.applicationContext
     private val audioManager =
