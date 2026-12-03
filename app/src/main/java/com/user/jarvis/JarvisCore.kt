@@ -155,6 +155,13 @@ object JarvisCore {
         val trimmed = normalizeCommand(rawText.removePrefix("__INTERRUPTED__").trim())
         val lower = trimmed.lowercase()
         updateStatus(trimmed)
+        // Локальное вычисление математических выражений
+        val mathReply = ArithmeticEngine.tryCalculate(trimmed)
+
+if (mathReply != null) {
+    replyAndSpeak(combineInterrupt(interrupted, mathReply))
+    return
+}
 
         val phoneReply = appContextRef?.let { PhoneActions.tryHandle(it, trimmed) }
         if (phoneReply != null) {
