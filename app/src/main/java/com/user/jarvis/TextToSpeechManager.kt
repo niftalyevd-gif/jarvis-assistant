@@ -179,12 +179,11 @@ class TextToSpeechManager(context: Context) {
                         dataDir = dataDirFile.absolutePath
                     ),
                     numThreads = 2,
-                    debug = true
+                    debug = false
                 )
             )
 
             tts = OfflineTts(config = config)
-            dumpNativeLog("после загрузки модели", 45)
             ready = true
             Log.i(TAG, "Голос Дениса успешно загружен из assets")
             saveTtsLog("Голос Дениса успешно загружен из assets")
@@ -439,7 +438,9 @@ class TextToSpeechManager(context: Context) {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
 
-            if (track.state != AudioTrack.STATE_INITIALIZED) {
+            // В режиме MODE_STATIC состояние 2 (NO_STATIC_DATA) нормально до записи данных.
+            // Ошибка только если состояние 0 (UNINITIALIZED).
+            if (track.state == AudioTrack.STATE_UNINITIALIZED) {
                 Log.e(TAG, "AudioTrack не инициализирован")
                 saveTtsLog("AudioTrack не инициализирован (state=${track.state})")
                 return
