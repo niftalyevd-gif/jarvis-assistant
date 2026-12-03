@@ -184,6 +184,7 @@ class TextToSpeechManager(context: Context) {
             )
 
             tts = OfflineTts(config = config)
+            dumpNativeLog("после загрузки модели", 45)
             ready = true
             Log.i(TAG, "Голос Дениса успешно загружен из assets")
             saveTtsLog("Голос Дениса успешно загружен из assets")
@@ -195,24 +196,26 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
-    // Достаём из системного лога ТОЛЬКО свои сообщения приложения (нативные ошибки sherpa)
-    private fun dumpNativeLog() {
+    // Достаём из системного лога ТОЛЬКО свои сообщения приложения (нативные сообщения sherpa)
+    private fun dumpNativeLog(title: String, maxLines: Int) {
         try {
             val pid = android.os.Process.myPid()
             val process = Runtime.getRuntime().exec(
-                arrayOf("logcat", "-d", "-t", "400", "--pid=$pid")
+                arrayOf("logcat", "-d", "-t", "3000", "--pid=$pid")
             )
             val lines = process.inputStream.bufferedReader().readLines()
             val filtered = lines.filter {
                 it.contains("sherpa", ignoreCase = true) ||
                     it.contains("espeak", ignoreCase = true) ||
-                    it.contains("onnx", ignoreCase = true) ||
                     it.contains("piper", ignoreCase = true)
-            }.takeLast(40)
-            val result = if (filtered.isNotEmpty()) filtered else lines.takeLast(25)
+            }.map {
+                // убираем длинный путь к исходникам, чтобы журнал был короче
+                it.replace("/home/runner/work/sherpa-onnx/sherpa-onnx/sherpa-onnx/csrc/", "")
+                    .replace(Regex("^\\S+ \\S+\\s+\\d+\\s+\\d+ "), "")
+            }.takeLast(maxLines)
             saveTtsLog(
-                "Нативный лог (отобрано ${filtered.size} из ${lines.size} строк):\n" +
-                    result.joinToString("\n")
+                "Нативный лог [$title] (отобрано ${filtered.size}, всего ${lines.size}):\n" +
+                    filtered.joinToString("\n")
             )
         } catch (e: Throwable) {
             saveTtsLog("Не удалось прочитать нативный лог: ${e.message}", e)
@@ -371,7 +374,7 @@ class TextToSpeechManager(context: Context) {
                     if (audio.samples.isEmpty()) {
                         Log.e(TAG, "Sherpa вернул пустой аудиомассив")
                         saveTtsLog("Sherpa вернул пустой аудиомассив")
-                        dumpNativeLog()
+                        dumpNativeLog("при озвучке", 8)
                         continue
                     }
 
