@@ -132,6 +132,16 @@ class TextToSpeechManager(context: Context) {
         val (count, size) = countFiles(File(voiceDir, DATA_DIR))
         saveTtsLog("espeak-ng-data: файлов=$count, байт=$size")
 
+        val keyFiles = listOf(
+            "phondata", "phontab", "phonindex", "intonations",
+            "ru_dict", "lang/zle/ru"
+        )
+        val keyReport = keyFiles.joinToString(", ") { name ->
+            val f = File(voiceDir, "$DATA_DIR/$name")
+            "$name=" + if (f.exists()) "${f.length()}" else "НЕТ"
+        }
+        saveTtsLog("Ключевые файлы espeak: $keyReport")
+
         return voiceDir
     }
 
@@ -169,7 +179,7 @@ class TextToSpeechManager(context: Context) {
                         dataDir = dataDirFile.absolutePath
                     ),
                     numThreads = 2,
-                    debug = false
+                    debug = true
                 )
             )
 
@@ -182,6 +192,30 @@ class TextToSpeechManager(context: Context) {
             tts = null
             Log.e(TAG, "Не удалось загрузить голос Дениса", e)
             saveTtsLog("Не удалось загрузить голос Дениса: ${e.message}", e)
+        }
+    }
+
+    // Достаём из системного лога ТОЛЬКО свои сообщения приложения (нативные ошибки sherpa)
+    private fun dumpNativeLog() {
+        try {
+            val pid = android.os.Process.myPid()
+            val process = Runtime.getRuntime().exec(
+                arrayOf("logcat", "-d", "-t", "400", "--pid=$pid")
+            )
+            val lines = process.inputStream.bufferedReader().readLines()
+            val filtered = lines.filter {
+                it.contains("sherpa", ignoreCase = true) ||
+                    it.contains("espeak", ignoreCase = true) ||
+                    it.contains("onnx", ignoreCase = true) ||
+                    it.contains("piper", ignoreCase = true)
+            }.takeLast(40)
+            val result = if (filtered.isNotEmpty()) filtered else lines.takeLast(25)
+            saveTtsLog(
+                "Нативный лог (отобрано ${filtered.size} из ${lines.size} строк):\n" +
+                    result.joinToString("\n")
+            )
+        } catch (e: Throwable) {
+            saveTtsLog("Не удалось прочитать нативный лог: ${e.message}", e)
         }
     }
 
@@ -337,6 +371,7 @@ class TextToSpeechManager(context: Context) {
                     if (audio.samples.isEmpty()) {
                         Log.e(TAG, "Sherpa вернул пустой аудиомассив")
                         saveTtsLog("Sherpa вернул пустой аудиомассив")
+                        dumpNativeLog()
                         continue
                     }
 
