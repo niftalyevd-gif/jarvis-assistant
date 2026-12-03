@@ -22,7 +22,7 @@ jobs:
       - name: Download official sherpa-onnx.aar
         run: |
           mkdir -p app/libs
-          curl -L -f "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar" -o app/libs/sherpa-onnx.aar
+          curl -L -f "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.14/sherpa-onnx-1.12.14.aar" -o app/libs/sherpa-onnx.aar
           ls -lh app/libs/sherpa-onnx.aar
 
       - name: Download and extract Denis voice into assets
