@@ -103,20 +103,36 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
-    private fun prepareEspeakDataDir(): String {
-        val targetDir = File(appContext.filesDir, "$VOICE_DIR_NAME/$DATA_DIR")
-        val marker = File(appContext.filesDir, "$VOICE_DIR_NAME/.espeak_copied")
+    private fun countFiles(dir: File): Pair<Int, Long> {
+        var count = 0
+        var size = 0L
+        dir.walkTopDown().forEach {
+            if (it.isFile) {
+                count++
+                size += it.length()
+            }
+        }
+        return Pair(count, size)
+    }
+
+    // Копируем ВЕСЬ голос (модель, tokens, espeak-ng-data) в память телефона один раз
+    // и дальше работаем только с обычными путями, без assets.
+    private fun prepareVoiceDir(): File {
+        val voiceDir = File(appContext.filesDir, "voice_denis_v2")
+        val marker = File(voiceDir, ".copied")
 
         if (!marker.exists()) {
-            saveTtsLog("Копирую $DATA_DIR из assets в память телефона")
-            targetDir.deleteRecursively()
-            copyAssetPath("$VOICE_DIR_NAME/$DATA_DIR", targetDir)
-            marker.parentFile?.mkdirs()
+            saveTtsLog("Копирую весь голос из assets в память телефона")
+            voiceDir.deleteRecursively()
+            copyAssetPath(VOICE_DIR_NAME, voiceDir)
             marker.writeText("ok")
-            saveTtsLog("Копирование $DATA_DIR завершено")
+            saveTtsLog("Копирование голоса завершено")
         }
 
-        return targetDir.absolutePath
+        val (count, size) = countFiles(File(voiceDir, DATA_DIR))
+        saveTtsLog("espeak-ng-data: файлов=$count, байт=$size")
+
+        return voiceDir
     }
 
     private fun initEngineInternal() {
@@ -136,21 +152,28 @@ class TextToSpeechManager(context: Context) {
 
             saveTtsLog("Загрузка голоса из assets/$VOICE_DIR_NAME ($modelName)")
 
-            val espeakPath = prepareEspeakDataDir()
+            val voiceDir = prepareVoiceDir()
+            val modelFile = File(voiceDir, modelName)
+            val tokensFile = File(voiceDir, TOKENS_FILE)
+            val dataDirFile = File(voiceDir, DATA_DIR)
+            saveTtsLog(
+                "Модель: ${modelFile.absolutePath} (${modelFile.length()} байт), " +
+                    "tokens: ${tokensFile.length()} байт"
+            )
 
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
                     vits = OfflineTtsVitsModelConfig(
-                        model = "$VOICE_DIR_NAME/$modelName",
-                        tokens = "$VOICE_DIR_NAME/$TOKENS_FILE",
-                        dataDir = espeakPath
+                        model = modelFile.absolutePath,
+                        tokens = tokensFile.absolutePath,
+                        dataDir = dataDirFile.absolutePath
                     ),
                     numThreads = 2,
                     debug = false
                 )
             )
 
-            tts = OfflineTts(assetManager = appContext.assets, config = config)
+            tts = OfflineTts(config = config)
             ready = true
             Log.i(TAG, "Голос Дениса успешно загружен из assets")
             saveTtsLog("Голос Дениса успешно загружен из assets")
