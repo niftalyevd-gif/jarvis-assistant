@@ -8,6 +8,8 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
 import android.util.Log
+import java.io.File
+import java.io.IOException
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
@@ -79,6 +81,44 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
+    // espeak-ng не умеет читать данные из assets, поэтому копируем папку
+    // espeak-ng-data в память телефона (один раз) и отдаём движку обычный путь.
+    private fun copyAssetPath(assetPath: String, target: File) {
+        val children = appContext.assets.list(assetPath)
+        if (children.isNullOrEmpty()) {
+            try {
+                appContext.assets.open(assetPath).use { input ->
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            } catch (e: IOException) {
+                // пустая папка, а не файл
+                target.mkdirs()
+            }
+        } else {
+            target.mkdirs()
+            for (child in children) {
+                copyAssetPath("$assetPath/$child", File(target, child))
+            }
+        }
+    }
+
+    private fun prepareEspeakDataDir(): String {
+        val targetDir = File(appContext.filesDir, "$VOICE_DIR_NAME/$DATA_DIR")
+        val marker = File(appContext.filesDir, "$VOICE_DIR_NAME/.espeak_copied")
+
+        if (!marker.exists()) {
+            saveTtsLog("Копирую $DATA_DIR из assets в память телефона")
+            targetDir.deleteRecursively()
+            copyAssetPath("$VOICE_DIR_NAME/$DATA_DIR", targetDir)
+            marker.parentFile?.mkdirs()
+            marker.writeText("ok")
+            saveTtsLog("Копирование $DATA_DIR завершено")
+        }
+
+        return targetDir.absolutePath
+    }
+
     private fun initEngineInternal() {
         try {
             ready = false
@@ -96,12 +136,14 @@ class TextToSpeechManager(context: Context) {
 
             saveTtsLog("Загрузка голоса из assets/$VOICE_DIR_NAME ($modelName)")
 
+            val espeakPath = prepareEspeakDataDir()
+
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
                     vits = OfflineTtsVitsModelConfig(
                         model = "$VOICE_DIR_NAME/$modelName",
                         tokens = "$VOICE_DIR_NAME/$TOKENS_FILE",
-                        dataDir = "$VOICE_DIR_NAME/$DATA_DIR"
+                        dataDir = espeakPath
                     ),
                     numThreads = 2,
                     debug = false
