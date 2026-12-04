@@ -9,9 +9,14 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Нажимает «Отправить» в WhatsApp, Telegram и ВКонтакте.
+ * Вводит текст в поле «Сообщение» и нажимает «Отправить» в WhatsApp, Telegram и ВКонтакте.
  * Работает только в этих приложениях (см. res/xml/accessibility_config.xml)
  * и только в течение нескольких секунд после голосовой команды.
+ *
+ * Защита от ошибок:
+ * - поля поиска никогда не заполняются;
+ * - «Отправить» нажимается только после того, как текст реально появился в поле сообщения;
+ * - если открыто не одно из этих приложений, служба ничего не делает.
  */
 class JarvisAccessibilityService : AccessibilityService() {
 
@@ -22,9 +27,10 @@ class JarvisAccessibilityService : AccessibilityService() {
         val appLabel: String,
         val who: String
     ) {
-        val deadline: Long = System.currentTimeMillis() + 25000L
+        val deadline: Long = System.currentTimeMillis() + 30000L
         var picked: Boolean = false
-        var typed: Boolean = false
+        var textReady: Boolean = !allowTyping
+        var attempts: Int = 0
     }
 
     companion object {
@@ -36,6 +42,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun startTask(task: MessageTask) {
             instance?.begin(task)
         }
+
+        private val messengerPackages = setOf(
+            "com.whatsapp", "com.whatsapp.w4b",
+            "org.telegram.messenger", "org.telegram.messenger.web",
+            "com.vkontakte.android", "com.vk.im"
+        )
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -97,16 +109,22 @@ class JarvisAccessibilityService : AccessibilityService() {
         val t = task ?: return
         task = null
         handler.removeCallbacks(poller)
-        val msg = if (success) {
-            "Отправил, сэр."
-        } else {
-            "Не смог отправить в ${t.appLabel}. Проверьте окно и нажмите отправить сами."
+        val msg = when {
+            success -> "Отправил, сэр."
+            !t.textReady && t.appLabel == "Telegram" ->
+                "Чат с ${t.who} в Telegram не открылся. Проверьте, что этот номер есть в Telegram."
+            !t.textReady -> "Не смог открыть чат в ${t.appLabel}, сэр."
+            else -> "Текст введён, но кнопку отправки я не нашёл. Нажмите отправить сами."
         }
         JarvisCore.speakQuick(msg)
     }
 
     private fun step(t: MessageTask) {
         val root = rootInActiveWindow ?: return
+
+        // Работаем только внутри мессенджеров (не в самом Джарвисе и не в других приложениях)
+        val pkg = root.packageName?.toString() ?: return
+        if (pkg !in messengerPackages) return
 
         // Выбор получателя в списке (ВКонтакте)
         val needle = t.needle
@@ -118,24 +136,30 @@ class JarvisAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Ввод текста (если приложение не подставило его само)
-        if (t.allowTyping && !t.typed) {
-            val edit = findNode(root) { n -> n.isEditable }
-            if (edit != null) {
-                val current = edit.text?.toString().orEmpty()
-                if (current.isBlank() || edit.isShowingHintText) {
-                    edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    val args = Bundle()
-                    args.putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        t.text
-                    )
-                    edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                    t.typed = true
-                    return // кнопка «отправить» появляется после ввода, найдём её на следующем шаге
-                }
-                t.typed = true
+        // Ввод текста только в поле «Сообщение»
+        if (t.allowTyping && !t.textReady) {
+            val input = findMessageInput(root) ?: return // чат ещё не открылся, ждём
+
+            val current = if (input.isShowingHintText) "" else input.text?.toString().orEmpty()
+            val prefix = t.text.take(8)
+
+            if (current.contains(prefix, ignoreCase = true)) {
+                // текст уже на месте (WhatsApp подставляет его сам или мы его уже ввели)
+                t.textReady = true
+                return
             }
+
+            if (t.attempts >= 3) {
+                finish(false)
+                return
+            }
+            t.attempts++
+
+            input.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val args = Bundle()
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t.text)
+            input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            return // кнопка «отправить» появляется после ввода, на следующем шаге проверим текст и найдём её
         }
 
         // Нажатие «Отправить»
@@ -143,6 +167,51 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (send != null && click(send)) {
             finish(true)
         }
+    }
+
+    // ---------- Поиск полей ----------
+
+    private fun collect(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>, depth: Int = 0) {
+        if (node == null || depth > 40 || out.size > 800) return
+        out.add(node)
+        for (i in 0 until node.childCount) {
+            collect(node.getChild(i), out, depth + 1)
+        }
+    }
+
+    private fun describe(n: AccessibilityNodeInfo): String {
+        val id = n.viewIdResourceName?.lowercase() ?: ""
+        val desc = n.contentDescription?.toString()?.lowercase() ?: ""
+        val txt = n.text?.toString()?.lowercase() ?: ""
+        val hint = n.hintText?.toString()?.lowercase() ?: ""
+        val cls = n.className?.toString()?.lowercase() ?: ""
+        return "$id $desc $txt $hint $cls"
+    }
+
+    private fun looksLikeSearch(n: AccessibilityNodeInfo): Boolean {
+        val d = describe(n)
+        return d.contains("поиск") || d.contains("search") || d.contains("найти") || d.contains("искать")
+    }
+
+    private fun looksLikeMessage(n: AccessibilityNodeInfo): Boolean {
+        val d = describe(n)
+        return d.contains("сообщен") || d.contains("message") ||
+            d.contains("/entry") || d.contains("chat_input") || d.contains("message_input")
+    }
+
+    // Поле, в которое пишется текст сообщения. Поля поиска не подходят никогда.
+    private fun findMessageInput(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val all = ArrayList<AccessibilityNodeInfo>()
+        collect(root, all)
+
+        var fallback: AccessibilityNodeInfo? = null
+        for (n in all) {
+            if (!n.isEditable || !n.isVisibleToUser) continue
+            if (looksLikeSearch(n)) continue
+            if (looksLikeMessage(n)) return n
+            if (fallback == null) fallback = n
+        }
+        return fallback
     }
 
     private fun nodeText(n: AccessibilityNodeInfo): String {
