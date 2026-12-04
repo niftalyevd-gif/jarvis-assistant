@@ -14,7 +14,7 @@ object ContactMatcher {
     private class Entry(val name: String, val number: String, val mobile: Boolean, val keys: List<String>)
 
     // Чем меньше, тем строже. 0.26 = допускаем примерно одну ошибку на 4-5 букв.
-    private const val MAX_SCORE = 0.26
+    const val MAX_SCORE = 0.26
 
     private val cyr: Map<Char, String> = mapOf(
         'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e", 'ё' to "e",
@@ -60,6 +60,23 @@ object ContactMatcher {
                     bestAdj = adj
                     best = Match(e.name, e.number, n, s)
                 }
+            }
+        }
+        return best
+    }
+
+    /**
+     * Насколько два имени похожи по звучанию (0.0 = одинаковые, 1.0 = разные).
+     * Работает между русским и латинским написанием: «мелахет» и «Melahet».
+     */
+    fun nameScore(a: String, b: String): Double {
+        val ka = baseKeys(a)
+        val kb = baseKeys(b)
+        var best = 1.0
+        for (x in ka) {
+            for (y in kb) {
+                val v = score(x, y)
+                if (v < best) best = v
             }
         }
         return best
