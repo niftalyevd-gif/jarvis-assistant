@@ -1,7 +1,7 @@
 package com.user.jarvis
 
 import android.content.Context
-import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Phone
 
 /**
  * Поиск контакта по звучанию. Русские слова из голосовой команды сравниваются
@@ -69,17 +69,16 @@ object ContactMatcher {
 
     private fun load(context: Context): List<Entry> {
         val list = ArrayList<Entry>()
-        val phone = ContactsContract.CommonDataKinds.Phone
         val cursor = context.contentResolver.query(
-            phone.CONTENT_URI,
-            arrayOf(phone.DISPLAY_NAME, phone.NUMBER, phone.TYPE),
+            Phone.CONTENT_URI,
+            arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.TYPE),
             null, null, null
         ) ?: return list
 
         cursor.use { c ->
-            val nameIdx = c.getColumnIndex(phone.DISPLAY_NAME)
-            val numIdx = c.getColumnIndex(phone.NUMBER)
-            val typeIdx = c.getColumnIndex(phone.TYPE)
+            val nameIdx = c.getColumnIndex(Phone.DISPLAY_NAME)
+            val numIdx = c.getColumnIndex(Phone.NUMBER)
+            val typeIdx = c.getColumnIndex(Phone.TYPE)
             if (nameIdx < 0 || numIdx < 0) return list
             while (c.moveToNext()) {
                 val name = c.getString(nameIdx) ?: continue
@@ -87,7 +86,7 @@ object ContactMatcher {
                 val type = if (typeIdx >= 0) c.getInt(typeIdx) else 0
                 val keys = contactKeys(name)
                 if (keys.isNotEmpty()) {
-                    list.add(Entry(name, number, type == phone.TYPE_MOBILE, keys))
+                    list.add(Entry(name, number, type == Phone.TYPE_MOBILE, keys))
                 }
             }
         }
@@ -172,22 +171,4 @@ object ContactMatcher {
         return best
     }
 
-    private fun levenshtein(a: String, b: String): Int {
-        if (a == b) return 0
-        if (a.isEmpty()) return b.length
-        if (b.isEmpty()) return a.length
-        var prev = IntArray(b.length + 1) { it }
-        var cur = IntArray(b.length + 1)
-        for (i in 1..a.length) {
-            cur[0] = i
-            for (j in 1..b.length) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
-            }
-            val t = prev
-            prev = cur
-            cur = t
-        }
-        return prev[b.length]
-    }
-}
+    private fun lev
