@@ -276,21 +276,29 @@ object JarvisCore {
 
                         val smallTalk = if (isAiRoast) null else SmallTalk.reply(trimmed, rudeMode)
 
-                        val baseReply: String = when {
+                        // Обычный разговор: короткие фразы («привет», «спасибо», «как дела») отвечают быстрые
+                        // шаблоны, всё остальное идёт в нейросеть (Gemma). Если она не готова или ответила
+                        // чепухой, срабатывают шаблоны.
+                        val explicitLlm = lowerText.startsWith("нейросеть ") || lowerText.startsWith("гемма ")
+                        val llmText = if (explicitLlm) {
+                            trimmed.replace(Regex("(?i)^(нейросеть|гемма)\\s+"), "").trim()
+                        } else {
+                            trimmed
+                        }
+                        val wordCount = lowerText.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+                        val shortSmallTalk = smallTalk != null && wordCount <= 3 && !explicitLlm
+                        val llmReady = llm?.isReady == true
+
+                        fun offlineReply(): String = when {
                             smallTalk != null -> smallTalk
+                            smallTalkKeywords.any { lowerText.contains(it) } -> OfflineDialogEngine.generateReply(trimmed)
+                            else -> PhraseMatrixGenerator.generate(llmText.ifBlank { trimmed }, rudeMode)
+                        }
 
-                            smallTalkKeywords.any { lowerText.contains(it) } -> {
-                                OfflineDialogEngine.generateReply(trimmed)
-                            }
-
-                            lowerText.startsWith("нейросеть ") || lowerText.startsWith("гемма ") -> {
-                                val cleanPrompt = trimmed.replace(Regex("(?i)^(нейросеть|гемма)\\s+"), "").trim()
-                                llm?.reply(cleanPrompt) ?: PhraseMatrixGenerator.generate(cleanPrompt, rudeMode)
-                            }
-
-                            else -> {
-                                PhraseMatrixGenerator.generate(trimmed, rudeMode)
-                            }
+                        val baseReply: String = when {
+                            shortSmallTalk -> offlineReply()
+                            llmReady || explicitLlm -> llm?.reply(llmText) ?: offlineReply()
+                            else -> offlineReply()
                         }
 
                         SmallTalk.remember(baseReply)
