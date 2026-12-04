@@ -14,9 +14,10 @@ import android.view.accessibility.AccessibilityNodeInfo
  * и только в течение нескольких секунд после голосовой команды.
  *
  * Защита от ошибок:
- * - поля поиска никогда не заполняются;
- * - «Отправить» нажимается только после того, как текст реально появился в поле сообщения;
- * - если открыто не одно из этих приложений, служба ничего не делает.
+ * - текст сообщения никогда не вводится в поле поиска;
+ * - «Отправить» нажимается только после того, как нужный чат выбран и текст реально появился;
+ * - если открыто не одно из этих приложений, служба ничего не делает;
+ * - если что-то пошло не так, в журнал (долгое нажатие на шестерёнку) пишется, что было на экране.
  */
 class JarvisAccessibilityService : AccessibilityService() {
 
@@ -25,12 +26,15 @@ class JarvisAccessibilityService : AccessibilityService() {
         val needle: String?,
         val allowTyping: Boolean,
         val appLabel: String,
-        val who: String
+        val who: String,
+        val names: List<String> = emptyList()
     ) {
         val deadline: Long = System.currentTimeMillis() + 30000L
         var picked: Boolean = false
         var textReady: Boolean = !allowTyping
         var attempts: Int = 0
+        var pickPolls: Int = 0
+        var searchTyped: Boolean = false
     }
 
     companion object {
@@ -109,8 +113,13 @@ class JarvisAccessibilityService : AccessibilityService() {
         val t = task ?: return
         task = null
         handler.removeCallbacks(poller)
+
+        if (!success) dumpScreen(t)
+
         val msg = when {
             success -> "Отправил, сэр."
+            !t.picked && !t.allowTyping ->
+                "Не нашёл чат ${t.who} в ${t.appLabel}, сэр. Откройте его вручную."
             !t.textReady && t.appLabel == "Telegram" ->
                 "Чат с ${t.who} в Telegram не открылся. Проверьте, что этот номер есть в Telegram."
             !t.textReady -> "Не смог открыть чат в ${t.appLabel}, сэр."
@@ -126,13 +135,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         val pkg = root.packageName?.toString() ?: return
         if (pkg !in messengerPackages) return
 
-        // Выбор получателя в списке (ВКонтакте)
-        val needle = t.needle
-        if (needle != null && !t.picked) {
-            val node = findNode(root) { n -> nodeText(n).contains(needle) }
-            if (node != null && click(node)) {
-                t.picked = true
-            }
+        // ВКонтакте: сначала выбираем получателя в списке диалогов
+        if (!t.allowTyping && !t.picked) {
+            pickChat(root, t)
             return
         }
 
@@ -167,6 +172,76 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (send != null && click(send)) {
             finish(true)
         }
+    }
+
+    // ---------- Выбор чата во ВКонтакте ----------
+
+    private fun pickChat(root: AccessibilityNodeInfo, t: MessageTask) {
+        val names = if (t.names.isNotEmpty()) t.names else listOfNotNull(t.needle)
+        if (names.isEmpty()) {
+            finish(false)
+            return
+        }
+
+        val all = ArrayList<AccessibilityNodeInfo>()
+        collect(root, all)
+
+        // 1) Ищем строку диалога с нужным именем (поля ввода и предпросмотр текста пропускаем)
+        val messagePrefix = t.text.take(8).lowercase()
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = 1.0
+        for (n in all) {
+            if (n.isEditable) continue
+            val raw = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
+            if (raw.isEmpty() || raw.length > 60) continue
+            if (messagePrefix.length >= 4 && raw.lowercase().contains(messagePrefix)) continue
+            val s = nameScore(raw, names)
+            if (s < bestScore) {
+                bestScore = s
+                bestNode = n
+            }
+        }
+        if (bestNode != null && bestScore <= ContactMatcher.MAX_SCORE) {
+            if (click(bestNode)) {
+                t.picked = true
+                return
+            }
+        }
+
+        // 2) Не нашли: вводим ИМЯ (не сообщение!) в строку поиска, чтобы найти нужный диалог
+        t.pickPolls++
+        if (t.pickPolls >= 2 && !t.searchTyped) {
+            val search = all.firstOrNull { it.isEditable && it.isVisibleToUser && looksLikeSearch(it) }
+                ?: all.firstOrNull { it.isEditable && it.isVisibleToUser }
+            if (search != null) {
+                search.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                val args = Bundle()
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, names[0])
+                search.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                t.searchTyped = true
+            }
+        }
+    }
+
+    // Лучшее совпадение имени с любым словом (или двумя словами подряд) из текста строки
+    private fun nameScore(raw: String, names: List<String>): Double {
+        val words = raw.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return 1.0
+
+        val parts = ArrayList<String>()
+        parts.addAll(words)
+        for (i in 0 until words.size - 1) {
+            parts.add(words[i] + words[i + 1])
+        }
+
+        var best = 1.0
+        for (p in parts) {
+            for (name in names) {
+                val v = ContactMatcher.nameScore(p, name)
+                if (v < best) best = v
+            }
+        }
+        return best
     }
 
     // ---------- Поиск полей ----------
@@ -214,17 +289,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         return fallback
     }
 
-    private fun nodeText(n: AccessibilityNodeInfo): String {
-        val a = n.text?.toString()?.lowercase() ?: ""
-        val b = n.contentDescription?.toString()?.lowercase() ?: ""
-        return "$a $b"
-    }
-
     private fun isSendButton(n: AccessibilityNodeInfo): Boolean {
         val id = n.viewIdResourceName?.lowercase() ?: ""
         val desc = n.contentDescription?.toString()?.lowercase()?.trim() ?: ""
         val txt = n.text?.toString()?.lowercase()?.trim() ?: ""
         if (id.endsWith("/send") || id.contains("send_button") || id.contains("send_btn")) return true
+        if (id.contains("send") && !id.contains("sender")) return true
         if (desc == "отправить" || desc == "send" || desc == "отправить сообщение" || desc == "send message") return true
         if (txt == "отправить" || txt == "send") return true
         return false
@@ -255,5 +325,39 @@ class JarvisAccessibilityService : AccessibilityService() {
             if (r != null) return r
         }
         return null
+    }
+
+    // При неудаче записываем в журнал, что было на экране: так проще понять, что не так
+    private fun dumpScreen(t: MessageTask) {
+        try {
+            val root = rootInActiveWindow
+            if (root == null) {
+                CrashLogger.log("СООБЩЕНИЕ НЕ ОТПРАВЛЕНО (${t.appLabel}, ${t.who}). Экран недоступен.")
+                return
+            }
+            val all = ArrayList<AccessibilityNodeInfo>()
+            collect(root, all)
+            val sb = StringBuilder()
+            sb.append("СООБЩЕНИЕ НЕ ОТПРАВЛЕНО (${t.appLabel}, ${t.who}). ")
+            sb.append("Приложение: ${root.packageName}. Выбран чат: ${t.picked}, текст введён: ${t.textReady}\n")
+            var count = 0
+            for (n in all) {
+                val txt = n.text?.toString()?.take(40) ?: ""
+                val desc = n.contentDescription?.toString()?.take(40) ?: ""
+                val id = n.viewIdResourceName?.substringAfter(":id/") ?: ""
+                if (txt.isEmpty() && desc.isEmpty() && !n.isEditable) continue
+                sb.append("- ")
+                if (n.isEditable) sb.append("[поле] ")
+                if (id.isNotEmpty()) sb.append("id=$id ")
+                if (txt.isNotEmpty()) sb.append("текст=«$txt» ")
+                if (desc.isNotEmpty()) sb.append("описание=«$desc»")
+                sb.append("\n")
+                count++
+                if (count >= 60) break
+            }
+            CrashLogger.log(sb.toString())
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА ЗАПИСИ ЭКРАНА В ЖУРНАЛ", e)
+        }
     }
 }
