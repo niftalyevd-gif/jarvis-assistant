@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.LinearInterpolator
 import kotlin.math.cos
@@ -13,18 +14,30 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
+/**
+ * Сфера из частиц. View занимает весь экран (лежит под остальными элементами),
+ * поэтому частицы при «взрыве» и сборке летают по всему экрану, без рамки.
+ * Нажатие срабатывает только на самой сфере, а не на всём экране.
+ */
 class ParticleSphereView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
     private data class Particle(
-        val theta: Double, 
+        val theta: Double,
         val phi: Double,
         // Вектор разлета
         var explosionX: Float = 0f,
         var explosionY: Float = 0f,
         var explosionSpeed: Float = 0f
     )
+
+    companion object {
+        // Размер сферы и положение её центра от верхнего края экрана (в dp).
+        // Хочешь сферу ниже или выше, меняй SPHERE_CENTER_Y_DP.
+        private const val SPHERE_SIZE_DP = 260f
+        private const val SPHERE_CENTER_Y_DP = 186f
+    }
 
     private val particleCount = 350
     private val particles = ArrayList<Particle>(particleCount)
@@ -44,23 +57,27 @@ class ParticleSphereView @JvmOverloads constructor(
     private var explosionProgress = 0f
     private var targetExplosionProgress = 0f
 
+    private val density = resources.displayMetrics.density
+
     init {
         val goldenAngle = Math.PI * (1.0 + sqrt(5.0))
         for (i in 0 until particleCount) {
             val phi = Math.acos(1.0 - 2.0 * (i + 0.5) / particleCount)
             val theta = goldenAngle * i
-            
+
             // Задаем случайный вектор разлета для каждой точки
             val angle = Random.nextFloat() * Math.PI.toFloat() * 2
             val speed = Random.nextFloat() * 3f + 1f
-            
-            particles.add(Particle(
-                theta = theta, 
-                phi = phi,
-                explosionX = cos(angle.toDouble()).toFloat() * speed,
-                explosionY = sin(angle.toDouble()).toFloat() * speed,
-                explosionSpeed = speed
-            ))
+
+            particles.add(
+                Particle(
+                    theta = theta,
+                    phi = phi,
+                    explosionX = cos(angle.toDouble()).toFloat() * speed,
+                    explosionY = sin(angle.toDouble()).toFloat() * speed,
+                    explosionSpeed = speed
+                )
+            )
         }
 
         ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
@@ -93,14 +110,32 @@ class ParticleSphereView @JvmOverloads constructor(
         targetExplosionProgress = if (exploded) 1.5f else 0f // 1.5f чтобы точки точно улетели за экран
     }
 
+    private fun centerX(): Float = width / 2f
+
+    private fun centerY(): Float = SPHERE_CENTER_Y_DP * density
+
+    private fun baseRadius(): Float = SPHERE_SIZE_DP * density * 0.38f
+
+    // Нажатие принимаем только на самой сфере (и не во время взрыва)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (explosionProgress > 0.25f) return false
+            val dx = event.x - centerX()
+            val dy = event.y - centerY()
+            val r = baseRadius() * 1.3f
+            if (dx * dx + dy * dy > r * r) return false
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val cx = width / 2f
-        val cy = height / 2f
+        val cx = centerX()
+        val cy = centerY()
         val breathe = if (isListening) 1f else 1f + 0.03f * sin(breathPhase.toDouble()).toFloat()
-        
+
         // Если идет взрыв, сфера уменьшается, а точки разлетаются
-        val currentSphereRadius = minOf(width, height) * 0.38f * currentScale * breathe * (1f - explosionProgress * 0.5f)
+        val currentSphereRadius = baseRadius() * currentScale * breathe * (1f - explosionProgress * 0.5f)
 
         for (p in particles) {
             // Базовая позиция на сфере
@@ -108,26 +143,25 @@ class ParticleSphereView @JvmOverloads constructor(
             val y0 = cos(p.phi)
             val z0 = sin(p.phi) * sin(p.theta + rotationAngle)
             val depth = ((z0 + 1.2) / 2.2).coerceIn(0.0, 1.0).toFloat()
-            
+
             // Позиция внутри сферы
             var screenX = cx + (x0 * currentSphereRadius).toFloat()
             var screenY = cy + (y0 * currentSphereRadius).toFloat()
 
-            // Добавляем смещение разлета
+            // Добавляем смещение разлета (по всему экрану)
             if (explosionProgress > 0f) {
-                // Чем больше прогресс, тем дальше улетают точки
-                val ex = p.explosionX * explosionProgress * width * 0.6f
-                val ey = p.explosionY * explosionProgress * height * 0.6f
+                val ex = p.explosionX * explosionProgress * width * 0.45f
+                val ey = p.explosionY * explosionProgress * height * 0.45f
                 screenX += ex
                 screenY += ey
             }
 
-            val dotRadius = (1.3f + depth * 3.2f) * resources.displayMetrics.density
-            
+            val dotRadius = (1.3f + depth * 3.2f) * density
+
             // Альфа-канал: при взрыве точки бледнеют и исчезают
             val baseAlpha = (70 + depth * 180).toInt()
             val alpha = (baseAlpha * (1f - explosionProgress)).toInt().coerceIn(0, 255)
-            
+
             if (alpha > 0) {
                 paint.alpha = alpha
                 canvas.drawCircle(screenX, screenY, dotRadius, paint)
