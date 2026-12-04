@@ -5,6 +5,9 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -16,8 +19,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -28,44 +29,97 @@ import java.util.zip.ZipInputStream
 /**
  * Тихое фоновое прослушивание.
  *
- * Режим WAKE: Vosk с ограниченным словарём (только «Джарвис» + [unk]) — тихо, без писка,
- * почти не грузит процессор, шум и чужая речь не срабатывают.
- * Режим COMMAND: после слова «Джарвис» команду слушает тот же Vosk (без Google-распознавателя,
- * поэтому нет системного писка микрофона).
+ * Как это работает:
+ * 1. Микрофон читается напрямую (без писка). Пока тишина, распознавание не запускается.
+ * 2. Когда ты говоришь, фраза записывается целиком и после паузы обрабатывается.
+ * 3. Проход 1 (узкий словарь): ищем «Джарвис» В НАЧАЛЕ фразы. Если его нет, фраза игнорируется
+ *    (телевизор, разговоры, шум).
+ * 4. Проход 2 (полный словарь): звук ПОСЛЕ слова «Джарвис» распознаётся как команда.
+ *    Так «Джарвис, открой ватсап» срабатывает с первого раза, одной фразой.
+ * 5. Если сказано только «Джарвис», он отвечает «Да, сэр?» и 8 секунд ждёт команду без повторного «Джарвис».
  */
 class JarvisListeningService : Service() {
 
-    private enum class Mode { WAKE, COMMAND, IDLE }
+    private enum class State { WAKE, AWAIT }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    private val loader = Executors.newSingleThreadExecutor()
+    private val decoder = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var running = false
 
+    @Volatile
     private var model: Model? = null
-    private var speech: SpeechService? = null
-    private var recognizer: Recognizer? = null
-    private var mode = Mode.IDLE
 
-    // Номер текущей сессии прослушивания. Старые события из остановленной сессии игнорируются.
-    private var session = 0
+    @Volatile
+    private var wakeRec: Recognizer? = null
+
+    @Volatile
+    private var fullRec: Recognizer? = null
+
+    @Volatile
+    private var audioThread: Thread? = null
+
+    @Volatile
+    private var state = State.WAKE
+
+    @Volatile
+    private var awaitDeadline = 0L
+
+    // Фразы, начатые до этого момента, игнорируем (там эхо голоса самого Джарвиса)
+    @Volatile
+    private var deafUntil = 0L
 
     companion object {
         private const val MODEL_NAME = "vosk-model-small-ru-0.22"
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/$MODEL_NAME.zip"
-        private const val SAMPLE_RATE = 16000.0f
 
-        // Насколько модель должна быть уверена, что услышала именно «Джарвис» (0..1).
-        // Если реагирует на посторонние звуки — увеличь (0.7, 0.8). Если не слышит тебя — уменьши (0.4).
-        private const val MIN_CONF = 0.6
+        private const val SAMPLE_RATE_INT = 16000
+        private const val SAMPLE_RATE_F = 16000f
 
-        // Сколько секунд ждём команду после «Да, сэр?»
-        private const val COMMAND_TIMEOUT_MS = 10000
+        // ---------- НАСТРОЙКИ (меняй, если нужно) ----------
+
+        // Минимальная громкость голоса. Реагирует на телевизор или тихие звуки: увеличь (500, 700).
+        // Не слышит тебя при обычной речи: уменьши (250).
+        private const val MIN_RMS = 350.0
+        private const val MAX_RMS = 1400.0
+        private const val NOISE_FACTOR = 3.0
+
+        // Насколько модель должна быть уверена в слове «Джарвис» (0..1).
+        // Реагирует на лишнее: 0.75-0.8. Не слышит тебя: 0.5.
+        private const val MIN_CONF = 0.65
+
+        // Допустимая длина слова «Джарвис» в секундах (отсекает щелчки и длинные слова)
+        private const val MIN_WAKE_SEC = 0.25
+        private const val MAX_WAKE_SEC = 1.4
+
+        // Если после «Джарвис» больше слов, чем тут, это чужой разговор или телевизор
+        private const val MAX_COMMAND_WORDS = 14
+
+        // Сколько ждём команду после «Да, сэр?»
+        private const val AWAIT_MS = 8000L
+
+        // Пауза в прослушивании после «Да, сэр?» (пока он говорит) и после выполнения команды
+        private const val ACK_DEAF_MS = 1700L
+        private const val AFTER_COMMAND_DEAF_MS = 1200L
+
+        // ---------- Технические значения ----------
+        private const val CHUNK = 1600                 // 0,1 секунды звука
+        private const val CHUNK_MS = 100L
+        private const val PRE_ROLL_CHUNKS = 3          // добавляем 0,3 с звука до начала фразы
+        private const val END_SILENCE_CHUNKS = 7       // 0,7 с тишины = конец фразы
+        private const val MAX_UTT_CHUNKS = 120         // максимум 12 секунд на фразу
+        private const val MIN_VOICED_CHUNKS = 3        // минимум 0,3 с голоса
 
         private val WAKE_WORDS = listOf(
             "джарвис", "джарвес", "джарвез", "джервис", "жарвис", "джарвиз"
         )
+
+        // Для очистки начала команды: «джарвис», его обрывки, слова-паразиты
+        private val wakeLike = Regex("^(?:дж|ж|ч|дз|д)[аеэи]р[вб][иеы][сзц]$")
+        private val wakeFragments = setOf("вис", "джар", "жар", "чар", "вес", "виз", "джер")
+        private val leadFillers = setOf("эй", "слушай", "ну", "так", "короче")
     }
 
     override fun onCreate() {
@@ -84,7 +138,7 @@ class JarvisListeningService : Service() {
 
         JarvisCore.init(applicationContext)
 
-        worker.execute {
+        loader.execute {
             try {
                 var dir = findModelDir()
                 if (dir == null) {
@@ -102,14 +156,24 @@ class JarvisListeningService : Service() {
                     return@execute
                 }
                 val loaded = Model(dir.absolutePath)
-                mainHandler.post {
-                    if (running) {
-                        model = loaded
-                        startMode(Mode.WAKE)
-                    } else {
-                        loaded.close()
+                if (!running) {
+                    loaded.close()
+                    return@execute
+                }
+                model = loaded
+
+                // Оба распознавателя создаём на потоке распознавания, он же ими и пользуется
+                decoder.execute {
+                    try {
+                        val grammar = JSONArray(WAKE_WORDS + "[unk]").toString()
+                        wakeRec = Recognizer(loaded, SAMPLE_RATE_F, grammar).also { it.setWords(true) }
+                        fullRec = Recognizer(loaded, SAMPLE_RATE_F)
+                    } catch (e: Throwable) {
+                        CrashLogger.log("ОШИБКА СОЗДАНИЯ РАСПОЗНАВАТЕЛЕЙ", e)
                     }
                 }
+
+                startAudioLoop()
             } catch (e: Throwable) {
                 CrashLogger.log("ОШИБКА ЗАГРУЗКИ МОДЕЛИ VOSK", e)
             }
@@ -255,80 +319,233 @@ class JarvisListeningService : Service() {
         }
     }
 
-    // ---------- Прослушивание ----------
+    // ---------- Запись звука ----------
 
-    private fun stopSpeech() {
-        session++
-        try {
-            speech?.stop()
-        } catch (_: Throwable) {
-        }
-        try {
-            speech?.shutdown()
-        } catch (_: Throwable) {
-        }
-        speech = null
-        try {
-            recognizer?.close()
-        } catch (_: Throwable) {
-        }
-        recognizer = null
+    private fun startAudioLoop() {
+        if (audioThread != null) return
+        val t = Thread({ audioLoop() }, "jarvis-audio")
+        audioThread = t
+        t.start()
     }
 
-    private fun startMode(newMode: Mode) {
-        if (!running) return
-        val m = model ?: return
-        stopSpeech()
-        val id = ++session
+    private fun rms(a: ShortArray): Double {
+        if (a.isEmpty()) return 0.0
+        var sum = 0.0
+        for (s in a) {
+            val v = s.toDouble()
+            sum += v * v
+        }
+        return Math.sqrt(sum / a.size)
+    }
 
+    private fun audioLoop() {
+        var record: AudioRecord? = null
         try {
-            val rec = if (newMode == Mode.WAKE) {
-                val grammar = JSONArray(WAKE_WORDS + "[unk]").toString()
-                Recognizer(m, SAMPLE_RATE, grammar).also { it.setWords(true) }
-            } else {
-                Recognizer(m, SAMPLE_RATE)
+            val minBuf = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE_INT,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) {
+                CrashLogger.log("AudioRecord: неподходящий размер буфера ($minBuf)")
+                return
             }
-            recognizer = rec
-            val svc = SpeechService(rec, SAMPLE_RATE)
-            speech = svc
-            mode = newMode
 
-            val listener = object : RecognitionListener {
-                override fun onPartialResult(hypothesis: String?) {}
+            record = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE_INT,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuf, CHUNK * 2 * 4)
+            )
 
-                override fun onResult(hypothesis: String?) {
-                    if (id != session || !running) return
-                    if (newMode == Mode.WAKE) {
-                        if (isWakeWord(hypothesis)) onWakeWord()
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                CrashLogger.log("AudioRecord не запустился (нет разрешения на микрофон или микрофон занят)")
+                return
+            }
+
+            record.startRecording()
+
+            val buf = ShortArray(CHUNK)
+            val preRoll = ArrayDeque<ShortArray>()
+            val utt = ArrayList<ShortArray>()
+            var inSpeech = false
+            var voiced = 0
+            var quiet = 0
+            var noise = 150.0
+            var sumRms = 0.0
+            var uttStart = 0L
+
+            while (running) {
+                val n = record.read(buf, 0, CHUNK)
+                if (n < 0) {
+                    CrashLogger.log("AudioRecord.read вернул ошибку $n")
+                    break
+                }
+                if (n == 0) continue
+
+                val chunk = buf.copyOf(n)
+                val level = rms(chunk)
+                val threshold = (noise * NOISE_FACTOR).coerceIn(MIN_RMS, MAX_RMS)
+
+                if (!inSpeech) {
+                    if (level < threshold) noise = noise * 0.97 + level * 0.03
+                    preRoll.addLast(chunk)
+                    while (preRoll.size > PRE_ROLL_CHUNKS) preRoll.removeFirst()
+
+                    if (level >= threshold) {
+                        inSpeech = true
+                        utt.clear()
+                        utt.addAll(preRoll)
+                        preRoll.clear()
+                        voiced = 1
+                        quiet = 0
+                        sumRms = level
+                        uttStart = System.currentTimeMillis() - (utt.size - 1) * CHUNK_MS
+                    }
+                } else {
+                    utt.add(chunk)
+                    sumRms += level
+                    if (level >= threshold * 0.6) {
+                        quiet = 0
+                        if (level >= threshold) voiced++
                     } else {
-                        val text = extractText(hypothesis)
-                        if (text.isNotBlank()) onCommand(text)
+                        quiet++
+                    }
+
+                    val tooLong = utt.size >= MAX_UTT_CHUNKS
+                    if (quiet >= END_SILENCE_CHUNKS || tooLong) {
+                        inSpeech = false
+                        if (tooLong) {
+                            // Постоянный шум (например, телевизор): подстраиваем порог под него
+                            noise = (sumRms / utt.size * 0.7).coerceAtMost(600.0)
+                        }
+                        if (voiced >= MIN_VOICED_CHUNKS) submit(utt, uttStart)
+                        utt.clear()
                     }
                 }
-
-                override fun onFinalResult(hypothesis: String?) {}
-
-                override fun onError(exception: Exception?) {
-                    if (id != session || !running) return
-                    CrashLogger.log("ОШИБКА VOSK", exception)
-                    mainHandler.postDelayed({ startMode(Mode.WAKE) }, 2000L)
-                }
-
-                override fun onTimeout() {
-                    if (id != session || !running) return
-                    mainHandler.postDelayed({ startMode(Mode.WAKE) }, 300L)
-                }
-            }
-
-            if (newMode == Mode.COMMAND) {
-                svc.startListening(listener, COMMAND_TIMEOUT_MS)
-            } else {
-                svc.startListening(listener)
             }
         } catch (e: Throwable) {
-            CrashLogger.log("ОШИБКА ЗАПУСКА ПРОСЛУШИВАНИЯ ($newMode)", e)
-            mainHandler.postDelayed({ startMode(Mode.WAKE) }, 3000L)
+            CrashLogger.log("ОШИБКА ЗАПИСИ ЗВУКА", e)
+        } finally {
+            try {
+                record?.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                record?.release()
+            } catch (_: Throwable) {
+            }
+            audioThread = null
         }
+    }
+
+    private fun submit(chunks: List<ShortArray>, startedAt: Long) {
+        var total = 0
+        for (c in chunks) total += c.size
+        val pcm = ShortArray(total)
+        var off = 0
+        for (c in chunks) {
+            System.arraycopy(c, 0, pcm, off, c.size)
+            off += c.size
+        }
+        try {
+            decoder.execute { processUtterance(pcm, startedAt) }
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ---------- Распознавание ----------
+
+    private fun processUtterance(pcm: ShortArray, startedAt: Long) {
+        if (!running) return
+        try {
+            // Фраза началась, пока Джарвис говорил сам: это эхо
+            if (startedAt < deafUntil) return
+
+            val now = System.currentTimeMillis()
+
+            // Ждём команду после «Да, сэр?»: слово «Джарвис» повторять не нужно
+            if (state == State.AWAIT && now <= awaitDeadline) {
+                val text = cleanCommand(decodeFull(pcm, 0))
+                if (text.isBlank()) return
+                if (text.split(" ").size > MAX_COMMAND_WORDS) return
+                state = State.WAKE
+                dispatch(text)
+                return
+            }
+            state = State.WAKE
+
+            val hit = detectWake(pcm) ?: return
+
+            // Команда сказана в той же фразе: «Джарвис, открой ватсап»
+            val rest = cleanCommand(decodeFull(pcm, hit))
+            if (rest.isBlank()) {
+                enterAwait()
+                return
+            }
+            if (rest.split(" ").size > MAX_COMMAND_WORDS) return
+            dispatch(rest)
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА РАСПОЗНАВАНИЯ ФРАЗЫ", e)
+        }
+    }
+
+    private fun feed(rec: Recognizer, pcm: ShortArray, from: Int) {
+        val tmp = ShortArray(4000)
+        var off = from
+        while (off < pcm.size) {
+            val len = minOf(4000, pcm.size - off)
+            System.arraycopy(pcm, off, tmp, 0, len)
+            rec.acceptWaveForm(tmp, len)
+            off += len
+        }
+    }
+
+    /**
+     * Проход 1: ищем «Джарвис» в начале фразы.
+     * Возвращает номер отсчёта, с которого начинается команда, или null, если это не обращение.
+     */
+    private fun detectWake(pcm: ShortArray): Int? {
+        val rec = wakeRec ?: return null
+        rec.reset()
+        feed(rec, pcm, 0)
+        val json = rec.finalResult
+
+        val arr = try {
+            JSONObject(json).optJSONArray("result")
+        } catch (_: Exception) {
+            null
+        }
+        if (arr == null) return null
+
+        // Слово активации должно стоять в самом начале (допускаем одно слово-мусор перед ним)
+        for (i in 0 until minOf(arr.length(), 2)) {
+            val item = arr.optJSONObject(i) ?: continue
+            val word = item.optString("word").lowercase()
+            if (word == "[unk]") continue
+            if (word !in WAKE_WORDS) return null
+
+            val conf = item.optDouble("conf", 0.0)
+            val start = item.optDouble("start", 0.0)
+            val end = item.optDouble("end", 0.0)
+            val duration = end - start
+            if (conf < MIN_CONF) return null
+            if (duration < MIN_WAKE_SEC || duration > MAX_WAKE_SEC) return null
+
+            return ((end + 0.05) * SAMPLE_RATE_INT).toInt()
+        }
+        return null
+    }
+
+    // Проход 2: полный словарь, распознаём всё, что идёт после слова «Джарвис»
+    private fun decodeFull(pcm: ShortArray, from: Int): String {
+        val rec = fullRec ?: return ""
+        val start = from.coerceIn(0, pcm.size)
+        if (pcm.size - start < CHUNK) return ""
+        rec.reset()
+        feed(rec, pcm, start)
+        return extractText(rec.finalResult)
     }
 
     private fun extractText(hypothesis: String?): String {
@@ -340,42 +557,44 @@ class JarvisListeningService : Service() {
         }
     }
 
-    private fun isWakeWord(hypothesis: String?): Boolean {
-        if (hypothesis == null) return false
-        return try {
-            val obj = JSONObject(hypothesis)
-            val text = obj.optString("text").lowercase().trim()
-            if (text.isEmpty()) return false
-            val words = text.split(" ").filter { it.isNotEmpty() }
-            if (words.none { it in WAKE_WORDS }) return false
+    // Убирает в начале команды «джарвис», его обрывки и слова-паразиты
+    private fun cleanCommand(raw: String): String {
+        val words = raw.lowercase()
+            .split(" ")
+            .filter { it.isNotEmpty() && it != "[unk]" }
+            .toMutableList()
 
-            val arr = obj.optJSONArray("result") ?: return true
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                if (item.optString("word") in WAKE_WORDS && item.optDouble("conf", 1.0) >= MIN_CONF) {
-                    return true
-                }
+        while (words.isNotEmpty()) {
+            val w = words[0]
+            if (wakeLike.matches(w) || w in wakeFragments || w in WAKE_WORDS || w in leadFillers) {
+                words.removeAt(0)
+            } else if (words.size >= 2 && wakeLike.matches(w + words[1])) {
+                words.removeAt(0)
+                words.removeAt(0)
+            } else {
+                break
             }
-            false
-        } catch (_: Exception) {
-            false
+        }
+        return words.joinToString(" ")
+    }
+
+    private fun enterAwait() {
+        val now = System.currentTimeMillis()
+        deafUntil = now + ACK_DEAF_MS
+        awaitDeadline = now + ACK_DEAF_MS + AWAIT_MS
+        state = State.AWAIT
+        mainHandler.post {
+            if (running) {
+                JarvisCore.speakQuick(if (Personality.rudeModeEnabled) "Ну?" else "Да, сэр?")
+            }
         }
     }
 
-    private fun onWakeWord() {
-        mode = Mode.IDLE
-        stopSpeech()
-        JarvisCore.speakQuick("Да, сэр?")
-        // Ждём, пока Джарвис договорит, чтобы микрофон не услышал его самого
-        mainHandler.postDelayed({ startMode(Mode.COMMAND) }, 1300L)
-    }
-
-    private fun onCommand(text: String) {
-        mode = Mode.IDLE
-        stopSpeech()
-        JarvisCore.handleCommand(text)
-        // Пока Джарвис отвечает, не слушаем слово активации, чтобы не поймать эхо
-        mainHandler.postDelayed({ startMode(Mode.WAKE) }, 3000L)
+    private fun dispatch(text: String) {
+        deafUntil = System.currentTimeMillis() + AFTER_COMMAND_DEAF_MS
+        mainHandler.post {
+            if (running) JarvisCore.handleCommand(text)
+        }
     }
 
     // ---------- Сервис ----------
@@ -406,13 +625,30 @@ class JarvisListeningService : Service() {
     override fun onDestroy() {
         running = false
         mainHandler.removeCallbacksAndMessages(null)
-        stopSpeech()
+
+        // Закрываем распознаватели на том же потоке, на котором они работают
         try {
-            model?.close()
+            decoder.execute {
+                try {
+                    wakeRec?.close()
+                } catch (_: Throwable) {
+                }
+                try {
+                    fullRec?.close()
+                } catch (_: Throwable) {
+                }
+                try {
+                    model?.close()
+                } catch (_: Throwable) {
+                }
+                wakeRec = null
+                fullRec = null
+                model = null
+            }
         } catch (_: Throwable) {
         }
-        model = null
-        worker.shutdownNow()
+        decoder.shutdown()
+        loader.shutdownNow()
         super.onDestroy()
     }
 
