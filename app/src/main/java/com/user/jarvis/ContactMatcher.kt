@@ -154,7 +154,7 @@ object ContactMatcher {
     private fun score(a: String, b: String): Double {
         val maxLen = maxOf(a.length, b.length)
         if (maxLen == 0) return 1.0
-        val full = levenshtein(a, b).toDouble() / maxLen
+        val full = editDist(a, b).toDouble() / maxLen
 
         // Короткие имена (Али, Дима) принимаем только при точном совпадении
         if (minOf(a.length, b.length) <= 4) {
@@ -165,10 +165,29 @@ object ContactMatcher {
         val sa = skeleton(a)
         val sb = skeleton(b)
         if (sa.length >= 3 && sb.length >= 3) {
-            val bySkeleton = levenshtein(sa, sb).toDouble() / maxOf(sa.length, sb.length) * 1.15
+            val bySkeleton = editDist(sa, sb).toDouble() / maxOf(sa.length, sb.length) * 1.15
             if (bySkeleton < best) best = bySkeleton
         }
         return best
     }
 
-    private fun lev
+    // Расстояние Левенштейна: сколько правок нужно, чтобы превратить одну строку в другую
+    private fun editDist(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            val t = prev
+            prev = cur
+            cur = t
+        }
+        return prev[b.length]
+    }
+}
