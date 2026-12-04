@@ -70,6 +70,7 @@ object JarvisCore {
         val appContext = context.applicationContext
         appContextRef = appContext
         OfflineDialogEngine.init(appContext)
+        MemoryManager.init(appContext)
         if (tts == null) {
             tts = TextToSpeechManager(appContext)
         } else {
@@ -155,13 +156,20 @@ object JarvisCore {
         val trimmed = normalizeCommand(rawText.removePrefix("__INTERRUPTED__").trim())
         val lower = trimmed.lowercase()
         updateStatus(trimmed)
-        // Локальное вычисление математических выражений
-        val mathReply = ArithmeticEngine.tryCalculate(trimmed)
 
-if (mathReply != null) {
-    replyAndSpeak(combineInterrupt(interrupted, mathReply))
-    return
-}
+        // 1. Калькулятор (локально, без нейросети)
+        val mathReply = ArithmeticEngine.tryCalculate(trimmed)
+        if (mathReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, mathReply))
+            return
+        }
+
+        // 2. Долговременная память
+        val memoryReply = MemoryManager.tryHandle(trimmed)
+        if (memoryReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, memoryReply))
+            return
+        }
 
         val phoneReply = appContextRef?.let { PhoneActions.tryHandle(it, trimmed) }
         if (phoneReply != null) {
