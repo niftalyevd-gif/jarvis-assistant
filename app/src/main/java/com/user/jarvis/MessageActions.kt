@@ -6,10 +6,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.telephony.PhoneNumberUtils
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import java.util.Locale
 
 /**
- * Голосовая команда «напиши в ватсап Диме привет и отправь».
+ * Голосовая команда «напиши в ватсап мелахет привет и отправь».
  * Поддерживает WhatsApp, Telegram и ВКонтакте.
  * Само нажатие «Отправить» делает JarvisAccessibilityService.
  */
@@ -22,21 +25,24 @@ object MessageActions {
     }
 
     private val verbs = setOf(
-        "напиши", "напишите", "отправь", "отправьте", "пошли", "скинь", "написать", "отправить"
+        "напиши", "напишите", "отправь", "отправьте", "пошли", "скинь", "написать", "отправить",
+        "черкни", "кинь", "шли"
     )
+    private val leadingFillers = setOf("пожалуйста", "ну", "а", "так", "слушай")
     private val prepositions = setOf("в", "во", "через", "по", "на")
     private val fillers = setOf(
         "сообщение", "смс", "для", "контакту", "пользователю", "моему", "моей", "мой", "моя",
         "моего", "мою", "нашему", "нашей", "пожалуйста"
     )
 
+    private val whatsappRe = Regex("^(?:ва|во)(?:тс|тц|ц)[ао]п{1,2}[а-я]{0,2}$")
+    private val telegramRe = Regex("^(?:телег[а-я]*|тг)$")
+
     private fun detectApp(w: String): App? {
-        return when (w) {
-            "ватсап", "ватсапе", "ватсапп", "ватсапу", "вацап", "вацапе", "вотсап", "вотсапе",
-            "ватцап", "whatsapp" -> App.WHATSAPP
-            "телеграм", "телеграме", "телеграмм", "телеграмме", "телега", "телеге",
-            "telegram" -> App.TELEGRAM
-            "вк", "вконтакте", "контакте", "вкантакте" -> App.VK
+        return when {
+            whatsappRe.matches(w) || w == "whatsapp" -> App.WHATSAPP
+            telegramRe.matches(w) || w == "telegram" -> App.TELEGRAM
+            w == "вк" || w == "вконтакте" || w == "контакте" || w == "вкантакте" -> App.VK
             else -> null
         }
     }
@@ -52,12 +58,30 @@ object MessageActions {
         return s
     }
 
-    private fun normalizeNumber(raw: String): String {
+    private fun countryIso(context: Context): String {
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        var iso = tm?.simCountryIso ?: ""
+        if (iso.isBlank()) iso = tm?.networkCountryIso ?: ""
+        if (iso.isBlank()) iso = Locale.getDefault().country
+        if (iso.isBlank()) iso = "RU"
+        return iso.uppercase()
+    }
+
+    // Номер в международном виде (с кодом страны), только цифры.
+    // Без кода страны Telegram и WhatsApp не находят человека.
+    private fun messengerNumber(context: Context, raw: String): String {
+        val e164 = try {
+            PhoneNumberUtils.formatNumberToE164(raw, countryIso(context))
+        } catch (e: Exception) {
+            null
+        }
+        if (!e164.isNullOrBlank()) return e164.filter { it.isDigit() }
+
         var d = raw.filter { it.isDigit() }
         if (d.length == 11 && d.startsWith("8")) {
             d = "7" + d.substring(1)
         } else if (d.length == 10 && d.startsWith("9")) {
-            d = "7" + d
+            d = "7$d"
         }
         return d
     }
@@ -79,6 +103,11 @@ object MessageActions {
     /** Возвращает ответ, если это команда отправки сообщения, иначе null. */
     fun tryHandle(context: Context, original: String): String? {
         val tokens = original.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.toMutableList()
+
+        // слова-паразиты перед глаголом: «ну напиши ...»
+        while (tokens.isNotEmpty() && tokens[0].lowercase() in leadingFillers) {
+            tokens.removeAt(0)
+        }
         if (tokens.size < 2) return null
         if (tokens[0].lowercase() !in verbs) return null
 
@@ -122,7 +151,7 @@ object MessageActions {
             return "Включите службу «Jarvis» в специальных возможностях и повторите команду, сэр."
         }
 
-        // 4) Контакт
+        // 4) Контакт (поиск по звучанию, имена латиницей тоже находятся)
         val hasContacts = ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
@@ -132,27 +161,17 @@ object MessageActions {
         }
 
         var nameWords = 1
-        var contact: PhoneActions.ContactMatch? = null
+        var contact: ContactMatcher.Match? = null
         if (hasContacts) {
             try {
-                if (tokens.size >= 3) {
-                    val two = PhoneActions.findContact(
-                        context, listOf(tokens[0].lowercase(), tokens[1].lowercase())
-                    )
-                    if (two != null) {
-                        contact = two
-                        nameWords = 2
-                    }
-                }
-                if (contact == null) {
-                    contact = PhoneActions.findContact(context, listOf(tokens[0].lowercase()))
-                }
+                contact = ContactMatcher.find(context, tokens.map { it.lowercase() })
+                if (contact != null) nameWords = contact.wordsUsed
             } catch (e: Exception) {
                 CrashLogger.log("ОШИБКА ПОИСКА КОНТАКТА ДЛЯ СООБЩЕНИЯ", e)
             }
         }
-        val number: String? = contact?.number
-        if (app != App.VK && number == null) {
+        val rawNumber: String? = contact?.number
+        if (app != App.VK && rawNumber == null) {
             return "Не нашёл в контактах «${tokens[0]}», сэр."
         }
         val who: String = contact?.name ?: tokens[0]
@@ -171,16 +190,21 @@ object MessageActions {
         msg = msg.replaceFirstChar { it.uppercase() }
         val finalMsg = msg
 
+        val number = if (rawNumber != null) messengerNumber(context, rawNumber) else ""
+        if (app != App.VK && number.length < 7) {
+            return "У контакта $who странный номер, сэр. Не смог открыть чат."
+        }
+
         // 6) Открываем нужное приложение
         val launched: Boolean = when (app) {
             App.WHATSAPP -> {
-                val uri = Uri.parse("https://wa.me/${normalizeNumber(number ?: "")}?text=${Uri.encode(finalMsg)}")
+                val uri = Uri.parse("https://wa.me/$number?text=${Uri.encode(finalMsg)}")
                 launch(context, listOf("com.whatsapp", "com.whatsapp.w4b")) { pkg ->
                     Intent(Intent.ACTION_VIEW, uri).setPackage(pkg)
                 }
             }
             App.TELEGRAM -> {
-                val uri = Uri.parse("tg://resolve?phone=${normalizeNumber(number ?: "")}")
+                val uri = Uri.parse("tg://resolve?phone=$number")
                 launch(context, listOf("org.telegram.messenger", "org.telegram.messenger.web")) { pkg ->
                     Intent(Intent.ACTION_VIEW, uri).setPackage(pkg)
                 }
@@ -198,7 +222,7 @@ object MessageActions {
             return "Не нашёл приложение ${app.label} на телефоне, сэр."
         }
 
-        // 7) Передаём задачу службе, она нажмёт «Отправить»
+        // 7) Передаём задачу службе, она введёт текст в поле «Сообщение» и нажмёт «Отправить»
         val needle: String? = if (app == App.VK) stem(tokens[0]) else null
         JarvisAccessibilityService.startTask(
             JarvisAccessibilityService.MessageTask(
