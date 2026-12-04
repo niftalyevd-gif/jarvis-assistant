@@ -13,6 +13,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import org.json.JSONArray
@@ -32,11 +33,12 @@ import java.util.zip.ZipInputStream
  * Как это работает:
  * 1. Микрофон читается напрямую (без писка). Пока тишина, распознавание не запускается.
  * 2. Когда ты говоришь, фраза записывается целиком и после паузы обрабатывается.
- * 3. Проход 1 (узкий словарь): ищем «Джарвис» В НАЧАЛЕ фразы. Если его нет, фраза игнорируется
+ * 3. Vosk (узкий словарь) ищет «Джарвис» В НАЧАЛЕ фразы. Если его нет, фраза игнорируется
  *    (телевизор, разговоры, шум).
- * 4. Проход 2 (полный словарь): звук ПОСЛЕ слова «Джарвис» распознаётся как команда.
- *    Так «Джарвис, открой ватсап» срабатывает с первого раза, одной фразой.
- * 5. Если сказано только «Джарвис», он отвечает «Да, сэр?» и 8 секунд ждёт команду без повторного «Джарвис».
+ * 4. Простая команда в той же фразе («Джарвис, открой ватсап») выполняется сразу (Vosk, полный словарь).
+ * 5. Если сказано только «Джарвис» или это команда-сообщение («напиши ...»), Джарвис отвечает
+ *    «Да, сэр?» и команду слушает Google (то же распознавание, что в сфере): имена, приложения
+ *    и текст сообщений распознаются намного точнее. Если Google недоступен, команду слушает Vosk.
  */
 class JarvisListeningService : Service() {
 
@@ -71,6 +73,16 @@ class JarvisListeningService : Service() {
     @Volatile
     private var deafUntil = 0L
 
+    // Пока Google слушает команду, микрофон принадлежит ему
+    @Volatile
+    private var micPaused = false
+
+    @Volatile
+    private var googleActive = false
+
+    private var voice: VoiceRecognitionManager? = null
+    private val googleTimeout = Runnable { finishGoogle(null) }
+
     companion object {
         private const val MODEL_NAME = "vosk-model-small-ru-0.22"
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/$MODEL_NAME.zip"
@@ -88,7 +100,7 @@ class JarvisListeningService : Service() {
 
         // Насколько модель должна быть уверена в слове «Джарвис» (0..1).
         // Реагирует на лишнее: 0.75-0.8. Не слышит тебя: 0.5.
-        private const val MIN_CONF = 0.65
+        private const val MIN_CONF = 0.55
 
         // Допустимая длина слова «Джарвис» в секундах (отсекает щелчки и длинные слова)
         private const val MIN_WAKE_SEC = 0.25
@@ -96,6 +108,15 @@ class JarvisListeningService : Service() {
 
         // Если после «Джарвис» больше слов, чем тут, это чужой разговор или телевизор
         private const val MAX_COMMAND_WORDS = 14
+
+        // Команду после «Да, сэр?» слушает Google (как в сфере). false = всегда Vosk.
+        private const val USE_GOOGLE_FOR_COMMANDS = true
+
+        // Сообщения («напиши ...») всегда уходят на Google, чтобы имя и текст распознались точно
+        private const val MESSAGES_VIA_GOOGLE = true
+
+        // Сколько максимум слушает Google
+        private const val GOOGLE_MAX_MS = 12000L
 
         // Сколько ждём команду после «Да, сэр?»
         private const val AWAIT_MS = 8000L
@@ -120,6 +141,7 @@ class JarvisListeningService : Service() {
         private val wakeLike = Regex("^(?:дж|ж|ч|дз|д)[аеэи]р[вб][иеы][сзц]$")
         private val wakeFragments = setOf("вис", "джар", "жар", "чар", "вес", "виз", "джер")
         private val leadFillers = setOf("эй", "слушай", "ну", "так", "короче")
+        private val messageVerb = Regex("^(?:напи[а-я]*|отправ[а-я]*|пошли|скинь|кинь|черкни|шли)$")
     }
 
     override fun onCreate() {
@@ -321,6 +343,10 @@ class JarvisListeningService : Service() {
 
     // ---------- Запись звука ----------
 
+    private fun dbg(msg: String) {
+        CrashLogger.log("[Фон] $msg")
+    }
+
     private fun startAudioLoop() {
         if (audioThread != null) return
         val t = Thread({ audioLoop() }, "jarvis-audio")
@@ -338,49 +364,108 @@ class JarvisListeningService : Service() {
         return Math.sqrt(sum / a.size)
     }
 
-    private fun audioLoop() {
-        var record: AudioRecord? = null
-        try {
-            val minBuf = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE_INT,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (minBuf <= 0) {
-                CrashLogger.log("AudioRecord: неподходящий размер буфера ($minBuf)")
-                return
-            }
-
-            record = AudioRecord(
+    private fun openMic(): AudioRecord? {
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE_INT,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) {
+            CrashLogger.log("AudioRecord: неподходящий размер буфера ($minBuf)")
+            return null
+        }
+        val r = try {
+            AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 SAMPLE_RATE_INT,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(minBuf, CHUNK * 2 * 4)
             )
-
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                CrashLogger.log("AudioRecord не запустился (нет разрешения на микрофон или микрофон занят)")
-                return
+        } catch (e: Throwable) {
+            CrashLogger.log("AudioRecord: ошибка создания", e)
+            return null
+        }
+        if (r.state != AudioRecord.STATE_INITIALIZED) {
+            try {
+                r.release()
+            } catch (_: Throwable) {
             }
+            return null
+        }
+        return try {
+            r.startRecording()
+            r
+        } catch (e: Throwable) {
+            try {
+                r.release()
+            } catch (_: Throwable) {
+            }
+            null
+        }
+    }
 
-            record.startRecording()
+    private fun closeMic(r: AudioRecord?) {
+        try {
+            r?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            r?.release()
+        } catch (_: Throwable) {
+        }
+    }
 
-            val buf = ShortArray(CHUNK)
-            val preRoll = ArrayDeque<ShortArray>()
-            val utt = ArrayList<ShortArray>()
-            var inSpeech = false
-            var voiced = 0
-            var quiet = 0
-            var noise = 150.0
-            var sumRms = 0.0
-            var uttStart = 0L
+    private fun audioLoop() {
+        var record: AudioRecord? = null
+        var openFails = 0
+        val buf = ShortArray(CHUNK)
+        val preRoll = ArrayDeque<ShortArray>()
+        val utt = ArrayList<ShortArray>()
+        var inSpeech = false
+        var voiced = 0
+        var quiet = 0
+        var noise = 150.0
+        var sumRms = 0.0
+        var uttStart = 0L
 
+        try {
             while (running) {
-                val n = record.read(buf, 0, CHUNK)
+                // Пока Google слушает команду, микрофон отдаём ему
+                if (micPaused) {
+                    if (record != null) {
+                        closeMic(record)
+                        record = null
+                    }
+                    inSpeech = false
+                    utt.clear()
+                    preRoll.clear()
+                    Thread.sleep(60)
+                    continue
+                }
+
+                if (record == null) {
+                    record = openMic()
+                    if (record == null) {
+                        openFails++
+                        if (openFails >= 30) {
+                            CrashLogger.log("Микрофон не открылся 30 раз подряд, прослушивание остановлено")
+                            break
+                        }
+                        Thread.sleep(500)
+                        continue
+                    }
+                    openFails = 0
+                }
+
+                val rec = record ?: continue
+                val n = rec.read(buf, 0, CHUNK)
                 if (n < 0) {
                     CrashLogger.log("AudioRecord.read вернул ошибку $n")
-                    break
+                    closeMic(rec)
+                    record = null
+                    Thread.sleep(300)
+                    continue
                 }
                 if (n == 0) continue
 
@@ -428,14 +513,7 @@ class JarvisListeningService : Service() {
         } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА ЗАПИСИ ЗВУКА", e)
         } finally {
-            try {
-                record?.stop()
-            } catch (_: Throwable) {
-            }
-            try {
-                record?.release()
-            } catch (_: Throwable) {
-            }
+            closeMic(record)
             audioThread = null
         }
     }
@@ -460,14 +538,18 @@ class JarvisListeningService : Service() {
     private fun processUtterance(pcm: ShortArray, startedAt: Long) {
         if (!running) return
         try {
+            // Сейчас команду слушает Google
+            if (micPaused || googleActive) return
+
             // Фраза началась, пока Джарвис говорил сам: это эхо
             if (startedAt < deafUntil) return
 
             val now = System.currentTimeMillis()
 
-            // Ждём команду после «Да, сэр?»: слово «Джарвис» повторять не нужно
+            // Google был недоступен: ждём команду через Vosk, слово «Джарвис» повторять не нужно
             if (state == State.AWAIT && now <= awaitDeadline) {
                 val text = cleanCommand(decodeFull(pcm, 0))
+                dbg("Команда после ожидания (Vosk): «$text»")
                 if (text.isBlank()) return
                 if (text.split(" ").size > MAX_COMMAND_WORDS) return
                 state = State.WAKE
@@ -480,15 +562,32 @@ class JarvisListeningService : Service() {
 
             // Команда сказана в той же фразе: «Джарвис, открой ватсап»
             val rest = cleanCommand(decodeFull(pcm, hit))
+            dbg("Слово активации услышано. Vosk понял команду: «$rest»")
+
             if (rest.isBlank()) {
-                enterAwait()
+                enterAwait(null)
                 return
             }
-            if (rest.split(" ").size > MAX_COMMAND_WORDS) return
+            if (rest.split(" ").size > MAX_COMMAND_WORDS) {
+                dbg("Слишком длинная фраза после «Джарвис», игнорирую")
+                return
+            }
+            if (MESSAGES_VIA_GOOGLE && looksLikeMessageCommand(rest)) {
+                enterAwait(
+                    if (Personality.rudeModeEnabled) "Давай ещё раз, внятно."
+                    else "Слушаю, сэр. Продиктуйте сообщение целиком."
+                )
+                return
+            }
             dispatch(rest)
         } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА РАСПОЗНАВАНИЯ ФРАЗЫ", e)
         }
+    }
+
+    private fun looksLikeMessageCommand(text: String): Boolean {
+        val first = text.split(" ").firstOrNull() ?: return false
+        return messageVerb.matches(first)
     }
 
     private fun feed(rec: Recognizer, pcm: ShortArray, from: Int) {
@@ -519,8 +618,8 @@ class JarvisListeningService : Service() {
         }
         if (arr == null) return null
 
-        // Слово активации должно стоять в самом начале (допускаем одно слово-мусор перед ним)
-        for (i in 0 until minOf(arr.length(), 2)) {
+        // Слово активации должно стоять в самом начале (допускаем до двух слов-мусора перед ним)
+        for (i in 0 until minOf(arr.length(), 3)) {
             val item = arr.optJSONObject(i) ?: continue
             val word = item.optString("word").lowercase()
             if (word == "[unk]") continue
@@ -530,8 +629,14 @@ class JarvisListeningService : Service() {
             val start = item.optDouble("start", 0.0)
             val end = item.optDouble("end", 0.0)
             val duration = end - start
-            if (conf < MIN_CONF) return null
-            if (duration < MIN_WAKE_SEC || duration > MAX_WAKE_SEC) return null
+            if (conf < MIN_CONF) {
+                dbg("«Джарвис» отклонён: низкая уверенность $conf (нужно $MIN_CONF)")
+                return null
+            }
+            if (duration < MIN_WAKE_SEC || duration > MAX_WAKE_SEC) {
+                dbg("«Джарвис» отклонён: длительность слова $duration с")
+                return null
+            }
 
             return ((end + 0.05) * SAMPLE_RATE_INT).toInt()
         }
@@ -578,16 +683,86 @@ class JarvisListeningService : Service() {
         return words.joinToString(" ")
     }
 
-    private fun enterAwait() {
+    // ---------- Команда через Google (то же распознавание, что в сфере) ----------
+
+    private fun googleAvailable(): Boolean {
+        return try {
+            SpeechRecognizer.isRecognitionAvailable(applicationContext)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun enterAwait(message: String?) {
+        val ack = message ?: if (Personality.rudeModeEnabled) "Ну?" else "Да, сэр?"
         val now = System.currentTimeMillis()
+
+        if (USE_GOOGLE_FOR_COMMANDS && googleAvailable()) {
+            // Микрофон освобождаем для Google, пока Джарвис говорит и пока Google слушает
+            deafUntil = now + ACK_DEAF_MS
+            state = State.WAKE
+            googleActive = true
+            micPaused = true
+            mainHandler.post {
+                if (!running) return@post
+                JarvisCore.speakQuick(ack)
+                mainHandler.postDelayed({ beginGoogleListening() }, ACK_DEAF_MS)
+            }
+            return
+        }
+
+        // Запасной вариант: команду слушает Vosk
         deafUntil = now + ACK_DEAF_MS
         awaitDeadline = now + ACK_DEAF_MS + AWAIT_MS
         state = State.AWAIT
         mainHandler.post {
-            if (running) {
-                JarvisCore.speakQuick(if (Personality.rudeModeEnabled) "Ну?" else "Да, сэр?")
-            }
+            if (running) JarvisCore.speakQuick(ack)
         }
+    }
+
+    private fun beginGoogleListening() {
+        if (!running || !googleActive) return
+        try {
+            val v = voice ?: VoiceRecognitionManager(
+                applicationContext,
+                onResult = { heard -> finishGoogle(heard) },
+                onError = { finishGoogle(null) }
+            ).also { voice = it }
+
+            mainHandler.removeCallbacks(googleTimeout)
+            mainHandler.postDelayed(googleTimeout, GOOGLE_MAX_MS)
+            v.startListening()
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА ЗАПУСКА GOOGLE-РАСПОЗНАВАНИЯ", e)
+            finishGoogle(null)
+        }
+    }
+
+    private fun finishGoogle(heard: String?) {
+        mainHandler.removeCallbacks(googleTimeout)
+        if (!googleActive) return
+        googleActive = false
+
+        try {
+            voice?.cancel()
+        } catch (_: Throwable) {
+        }
+
+        val now = System.currentTimeMillis()
+        deafUntil = now + 500L
+        micPaused = false
+
+        val text = heard?.removePrefix("__INTERRUPTED__")?.trim().orEmpty()
+        dbg("Google понял команду: «$text»")
+
+        if (heard.isNullOrBlank() || text.isBlank()) {
+            // Google ничего не услышал: даём ещё несколько секунд сказать команду через Vosk
+            awaitDeadline = now + 6000L
+            state = State.AWAIT
+            return
+        }
+        state = State.WAKE
+        dispatch(heard)
     }
 
     private fun dispatch(text: String) {
@@ -624,7 +799,14 @@ class JarvisListeningService : Service() {
 
     override fun onDestroy() {
         running = false
+        googleActive = false
+        micPaused = false
         mainHandler.removeCallbacksAndMessages(null)
+        try {
+            voice?.destroy()
+        } catch (_: Throwable) {
+        }
+        voice = null
 
         // Закрываем распознаватели на том же потоке, на котором они работают
         try {
