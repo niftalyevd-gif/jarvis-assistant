@@ -42,7 +42,7 @@ object MessageActions {
         return when {
             whatsappRe.matches(w) || w == "whatsapp" -> App.WHATSAPP
             telegramRe.matches(w) || w == "telegram" -> App.TELEGRAM
-            w == "вк" || w == "вконтакте" || w == "контакте" || w == "вкантакте" -> App.VK
+            w == "вк" || w == "vk" || w == "вконтакте" || w == "контакте" || w == "вкантакте" -> App.VK
             else -> null
         }
     }
@@ -110,6 +110,13 @@ object MessageActions {
         }
         if (tokens.size < 2) return null
         if (tokens[0].lowercase() !in verbs) return null
+
+        // Google ставит запятые и двоеточия: «Melahet:», «ватсап,»
+        for (i in 0 until minOf(5, tokens.size)) {
+            tokens[i] = tokens[i].trim(',', ':', ';', '-', '—', '.')
+        }
+        tokens.removeAll { it.isEmpty() }
+        if (tokens.size < 2) return null
 
         // 1) Ищем название приложения
         var appIdx = -1
@@ -223,14 +230,24 @@ object MessageActions {
         }
 
         // 7) Передаём задачу службе, она введёт текст в поле «Сообщение» и нажмёт «Отправить»
-        val needle: String? = if (app == App.VK) stem(tokens[0]) else null
+        // Для ВКонтакте получателя ищем в списке диалогов по имени (русское и латинское написание)
+        val names = ArrayList<String>()
+        if (app == App.VK) {
+            for (w in tokens.take(nameWords)) {
+                if (w.length >= 2) names.add(w.lowercase())
+            }
+            contact?.name?.split(Regex("[^\\p{L}\\p{N}]+"))?.forEach { w ->
+                if (w.length >= 3) names.add(w.lowercase())
+            }
+        }
         JarvisAccessibilityService.startTask(
             JarvisAccessibilityService.MessageTask(
                 text = finalMsg,
-                needle = needle,
+                needle = if (app == App.VK) stem(tokens[0]) else null,
                 allowTyping = app != App.VK,
                 appLabel = app.label,
-                who = who
+                who = who,
+                names = names.distinct()
             )
         )
         return "Пишу: $who, ${app.label}. Текст: $finalMsg"
