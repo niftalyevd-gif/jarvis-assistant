@@ -22,14 +22,26 @@ import android.view.accessibility.AccessibilityNodeInfo
 class JarvisAccessibilityService : AccessibilityService() {
 
     class MessageTask(
-        val text: String,
+        var text: String,
         val needle: String?,
         val allowTyping: Boolean,
         val appLabel: String,
         val who: String,
-        val names: List<String> = emptyList()
+        val names: List<String> = emptyList(),
+        // true: чат нужно найти в списке (ВК, либо человека нет в контактах)
+        val needsPick: Boolean = !allowTyping,
+        // слова команды после «напиши в ватсап»: имя и текст (для определения длины имени по списку чатов)
+        val tokens: List<String> = emptyList(),
+        var nameWords: Int = 1,
+        // пакеты приложения, с которым работаем (нужно для Telegram-модов)
+        val packages: Set<String> = emptySet(),
+        val relaunch: ((String) -> Boolean)? = null
     ) {
-        val deadline: Long = System.currentTimeMillis() + 30000L
+        val deadline: Long = System.currentTimeMillis() + 40000L
+        val initialNameWords: Int = nameWords
+        var failMessage: String? = null
+        var relaunched: Boolean = false
+        var pickedAt: Long = 0L
         var picked: Boolean = false
         var textReady: Boolean = !allowTyping
         var attempts: Int = 0
@@ -118,7 +130,8 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         val msg = when {
             success -> "Отправил, сэр."
-            !t.picked && !t.allowTyping ->
+            t.failMessage != null -> t.failMessage!!
+            !t.picked && t.needsPick ->
                 "Не нашёл чат ${t.who} в ${t.appLabel}, сэр. Откройте его вручную."
             !t.textReady && t.appLabel == "Telegram" ->
                 "Чат с ${t.who} в Telegram не открылся. Проверьте, что этот номер есть в Telegram."
@@ -133,22 +146,32 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         // Работаем только внутри мессенджеров (не в самом Джарвисе и не в других приложениях)
         val pkg = root.packageName?.toString() ?: return
-        if (pkg !in messengerPackages) return
+        if (pkg !in messengerPackages && pkg !in t.packages) return
 
-        // ВКонтакте: сначала выбираем получателя в списке диалогов
-        if (!t.allowTyping && !t.picked) {
+        // Сначала выбираем получателя в списке чатов (ВК, и все чаты, которых нет в контактах)
+        if (t.needsPick && !t.picked) {
             pickChat(root, t)
             return
         }
 
         // Ввод текста только в поле «Сообщение»
         if (t.allowTyping && !t.textReady) {
-            val input = findMessageInput(root) ?: return // чат ещё не открылся, ждём
+            val sincePick = System.currentTimeMillis() - t.pickedAt
+            if (t.pickedAt > 0L && sincePick < 1200L) return // даём чату открыться
+
+            val input = findMessageInput(root)
+            if (input == null) {
+                // Некоторые приложения после выбора чата показывают окно «Отправить» без поля ввода.
+                // Текст в нём уже верный, только если длина имени не поменялась.
+                if (t.picked && t.pickedAt > 0L && sincePick > 3000L && t.nameWords == t.initialNameWords) {
+                    t.textReady = true
+                }
+                return // чат ещё не открылся, ждём
+            }
 
             val current = if (input.isShowingHintText) "" else input.text?.toString().orEmpty()
-            val prefix = t.text.take(8)
 
-            if (current.contains(prefix, ignoreCase = true)) {
+            if (current.trim().equals(t.text.trim(), ignoreCase = true)) {
                 // текст уже на месте (WhatsApp подставляет его сам или мы его уже ввели)
                 t.textReady = true
                 return
@@ -174,7 +197,52 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ---------- Выбор чата во ВКонтакте ----------
+    // ---------- Выбор чата по имени ----------
+
+    private class RowMatch(val score: Double, val words: Int)
+
+    // Имя из строки чата. У Telegram описание строки длинное (имя, потом текст сообщения), берём начало
+    private fun rowWords(raw: String): List<String> {
+        val words = raw.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        return if (raw.length > 60) words.take(5) else words
+    }
+
+    private fun matchRow(raw: String, t: MessageTask, names: List<String>): RowMatch? {
+        val words = rowWords(raw)
+        if (words.isEmpty()) return null
+
+        val parts = ArrayList<String>()
+        parts.addAll(words)
+        for (i in 0 until words.size - 1) {
+            parts.add(words[i] + words[i + 1])
+        }
+        var generic = 1.0
+        for (p in parts) {
+            for (name in names) {
+                val v = ContactMatcher.nameScore(p, name)
+                if (v < generic) generic = v
+            }
+        }
+
+        // Определяем, сколько слов команды составляют имя: «рус даулетов» или просто «рус»
+        if (t.tokens.isNotEmpty()) {
+            var bestN = 0
+            var firstScore = 1.0
+            for (n in 1..minOf(3, t.tokens.size, words.size)) {
+                val spoken = t.tokens.take(n).joinToString("")
+                val shown = words.take(n).joinToString("")
+                val v = ContactMatcher.nameScore(spoken, shown)
+                if (n == 1) firstScore = v
+                if (v <= ContactMatcher.MAX_SCORE) {
+                    bestN = n
+                } else if (n == 1) {
+                    break
+                }
+            }
+            if (bestN >= 1) return RowMatch(firstScore, bestN)
+        }
+        return if (generic < 1.0) RowMatch(generic, t.nameWords) else null
+    }
 
     private fun pickChat(root: AccessibilityNodeInfo, t: MessageTask) {
         val names = if (t.names.isNotEmpty()) t.names else listOfNotNull(t.needle)
@@ -186,29 +254,59 @@ class JarvisAccessibilityService : AccessibilityService() {
         val all = ArrayList<AccessibilityNodeInfo>()
         collect(root, all)
 
-        // 1) Ищем строку диалога с нужным именем (поля ввода и предпросмотр текста пропускаем)
+        // 1) Ищем строку чата с нужным именем (поля ввода и предпросмотр текста пропускаем)
         val messagePrefix = t.text.take(8).lowercase()
         var bestNode: AccessibilityNodeInfo? = null
         var bestScore = 1.0
+        var bestWords = t.nameWords
         for (n in all) {
             if (n.isEditable) continue
             val raw = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
-            if (raw.isEmpty() || raw.length > 60) continue
-            if (messagePrefix.length >= 4 && raw.lowercase().contains(messagePrefix)) continue
-            val s = nameScore(raw, names)
-            if (s < bestScore) {
-                bestScore = s
+            if (raw.isEmpty() || raw.length > 400) continue
+            if (messagePrefix.length >= 4 && raw.length <= 60 && raw.lowercase().contains(messagePrefix)) continue
+            val m = matchRow(raw, t, names) ?: continue
+            if (m.score < bestScore || (m.score == bestScore && m.words > bestWords)) {
+                bestScore = m.score
                 bestNode = n
+                bestWords = m.words
             }
         }
         if (bestNode != null && bestScore <= ContactMatcher.MAX_SCORE) {
+            // Имя оказалось длиннее или короче, чем мы думали: исправляем текст сообщения
+            if (t.tokens.isNotEmpty() && bestWords != t.nameWords) {
+                val newText = MessageActions.buildMessage(t.tokens, bestWords)
+                if (newText.isEmpty()) {
+                    t.failMessage = "Что написать, сэр?"
+                    finish(false)
+                    return
+                }
+                if (t.allowTyping) {
+                    // поле сообщения мы всё равно перезапишем
+                    t.text = newText
+                    t.nameWords = bestWords
+                } else {
+                    // текст уже лежит в окне «Поделиться»: открываем его заново с правильным текстом
+                    val again = t.relaunch
+                    if (again != null && !t.relaunched && again.invoke(newText)) {
+                        t.text = newText
+                        t.nameWords = bestWords
+                        t.relaunched = true
+                        t.pickPolls = 0
+                        t.searchTyped = false
+                        return
+                    }
+                    t.text = newText
+                    t.nameWords = bestWords
+                }
+            }
             if (click(bestNode)) {
                 t.picked = true
+                t.pickedAt = System.currentTimeMillis()
                 return
             }
         }
 
-        // 2) Не нашли: вводим ИМЯ (не сообщение!) в строку поиска, чтобы найти нужный диалог
+        // 2) Не нашли: вводим ИМЯ (не сообщение!) в строку поиска, чтобы найти нужный чат
         t.pickPolls++
         if (t.pickPolls >= 2 && !t.searchTyped) {
             val search = all.firstOrNull { it.isEditable && it.isVisibleToUser && looksLikeSearch(it) }
@@ -219,29 +317,12 @@ class JarvisAccessibilityService : AccessibilityService() {
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, names[0])
                 search.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                 t.searchTyped = true
+            } else {
+                // Поле поиска закрыто за значком лупы: нажимаем на него
+                val loupe = all.firstOrNull { !it.isEditable && it.isVisibleToUser && looksLikeSearch(it) }
+                if (loupe != null) click(loupe)
             }
         }
-    }
-
-    // Лучшее совпадение имени с любым словом (или двумя словами подряд) из текста строки
-    private fun nameScore(raw: String, names: List<String>): Double {
-        val words = raw.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return 1.0
-
-        val parts = ArrayList<String>()
-        parts.addAll(words)
-        for (i in 0 until words.size - 1) {
-            parts.add(words[i] + words[i + 1])
-        }
-
-        var best = 1.0
-        for (p in parts) {
-            for (name in names) {
-                val v = ContactMatcher.nameScore(p, name)
-                if (v < best) best = v
-            }
-        }
-        return best
     }
 
     // ---------- Поиск полей ----------
