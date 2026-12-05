@@ -44,6 +44,13 @@ class JarvisListeningService : Service() {
 
     private enum class State { WAKE, AWAIT }
 
+    private class WakeHit(
+        val commandFrom: Int,
+        val startSec: Double,
+        val conf: Double,
+        val rms: Double
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor()
     private val decoder = Executors.newSingleThreadExecutor()
@@ -100,7 +107,26 @@ class JarvisListeningService : Service() {
 
         // Насколько модель должна быть уверена в слове «Джарвис» (0..1).
         // Реагирует на лишнее: 0.75-0.8. Не слышит тебя: 0.5.
-        private const val MIN_CONF = 0.55
+        private const val MIN_CONF = 0.70
+
+        // Слово «Джарвис» должно прозвучать в самом начале фразы (секунды от начала записи).
+        // Телевизор и чужие разговоры почти никогда не начинаются именно с него.
+        private const val MAX_WAKE_START_SEC = 0.9
+
+        // Громкость самого слова «Джарвис» (обычная речь рядом с телефоном).
+        // Реагирует на телевизор: увеличь (800, 1000). Не слышит тебя: уменьши (400).
+        private const val MIN_WAKE_RMS = 600.0
+
+        // Если одно слово «Джарвис» без команды, вся фраза должна быть короткой (секунды).
+        // Иначе это чужая речь, где случайно прозвучало похожее слово.
+        private const val WAKE_ONLY_MAX_SEC = 2.5
+
+        // Второй проверяющий проход: полная модель тоже должна услышать «Джарвис» в начале фразы.
+        // Это главная защита от ложных срабатываний. false = отключить проверку.
+        private const val VERIFY_WITH_FULL_MODEL = true
+
+        // Если полная модель ничего не разобрала, слово принимаем только при такой уверенности
+        private const val VERIFY_BLANK_MIN_CONF = 0.85
 
         // Допустимая длина слова «Джарвис» в секундах (отсекает щелчки и длинные слова)
         private const val MIN_WAKE_SEC = 0.25
@@ -560,11 +586,26 @@ class JarvisListeningService : Service() {
 
             val hit = detectWake(pcm) ?: return
 
+            // Проверка вторым проходом: полная модель тоже должна услышать «Джарвис» в начале
+            if (VERIFY_WITH_FULL_MODEL) {
+                val whole = decodeFull(pcm, 0)
+                if (!startsWithWake(whole, hit.conf)) {
+                    dbg("«Джарвис» отклонён проверкой: полная модель услышала «$whole»")
+                    return
+                }
+            }
+
             // Команда сказана в той же фразе: «Джарвис, открой ватсап»
-            val rest = cleanCommand(decodeFull(pcm, hit))
+            val rest = cleanCommand(decodeFull(pcm, hit.commandFrom))
             dbg("Слово активации услышано. Vosk понял команду: «$rest»")
 
             if (rest.isBlank()) {
+                // Одно слово «Джарвис»: фраза должна быть короткой
+                val seconds = pcm.size / SAMPLE_RATE_F
+                if (seconds > WAKE_ONLY_MAX_SEC) {
+                    dbg("Одно «Джарвис», но фраза слишком длинная ($seconds с), игнорирую")
+                    return
+                }
                 enterAwait(null)
                 return
             }
@@ -583,6 +624,31 @@ class JarvisListeningService : Service() {
         } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА РАСПОЗНАВАНИЯ ФРАЗЫ", e)
         }
+    }
+
+    private fun isWakeLike(w: String): Boolean {
+        return wakeLike.matches(w) || w in WAKE_WORDS || w in wakeFragments
+    }
+
+    // Полная модель должна услышать «Джарвис» среди первых слов фразы
+    private fun startsWithWake(fullText: String, wakeConf: Double): Boolean {
+        val words = fullText.lowercase()
+            .split(" ")
+            .filter { it.isNotEmpty() && it != "[unk]" }
+        if (words.isEmpty()) return wakeConf >= VERIFY_BLANK_MIN_CONF
+
+        val first = words[0]
+        if (isWakeLike(first)) return true
+        if (first in leadFillers && words.size >= 2 && isWakeLike(words[1])) return true
+        if (words.size >= 2 && wakeLike.matches(first + words[1])) return true
+        return false
+    }
+
+    private fun segmentRms(pcm: ShortArray, fromSec: Double, toSec: Double): Double {
+        val a = (fromSec * SAMPLE_RATE_INT).toInt().coerceIn(0, pcm.size)
+        val b = (toSec * SAMPLE_RATE_INT).toInt().coerceIn(a, pcm.size)
+        if (b - a < 100) return 0.0
+        return rms(pcm.copyOfRange(a, b))
     }
 
     private fun looksLikeMessageCommand(text: String): Boolean {
@@ -605,7 +671,7 @@ class JarvisListeningService : Service() {
      * Проход 1: ищем «Джарвис» в начале фразы.
      * Возвращает номер отсчёта, с которого начинается команда, или null, если это не обращение.
      */
-    private fun detectWake(pcm: ShortArray): Int? {
+    private fun detectWake(pcm: ShortArray): WakeHit? {
         val rec = wakeRec ?: return null
         rec.reset()
         feed(rec, pcm, 0)
@@ -618,8 +684,8 @@ class JarvisListeningService : Service() {
         }
         if (arr == null) return null
 
-        // Слово активации должно стоять в самом начале (допускаем до двух слов-мусора перед ним)
-        for (i in 0 until minOf(arr.length(), 3)) {
+        // Слово активации должно стоять в самом начале (допускаем один мусорный отрезок перед ним)
+        for (i in 0 until minOf(arr.length(), 2)) {
             val item = arr.optJSONObject(i) ?: continue
             val word = item.optString("word").lowercase()
             if (word == "[unk]") continue
@@ -637,8 +703,23 @@ class JarvisListeningService : Service() {
                 dbg("«Джарвис» отклонён: длительность слова $duration с")
                 return null
             }
+            if (start > MAX_WAKE_START_SEC) {
+                dbg("«Джарвис» отклонён: слово не в начале фразы (старт $start с)")
+                return null
+            }
+            val level = segmentRms(pcm, start, end)
+            if (level < MIN_WAKE_RMS) {
+                dbg("«Джарвис» отклонён: слишком тихо (громкость ${level.toInt()}, нужно $MIN_WAKE_RMS)")
+                return null
+            }
+            dbg("«Джарвис» принят: уверенность $conf, громкость ${level.toInt()}, старт $start с")
 
-            return ((end + 0.05) * SAMPLE_RATE_INT).toInt()
+            return WakeHit(
+                commandFrom = ((end + 0.05) * SAMPLE_RATE_INT).toInt(),
+                startSec = start,
+                conf = conf,
+                rms = level
+            )
         }
         return null
     }
