@@ -35,6 +35,13 @@ object MessageActions {
         "моего", "мою", "нашему", "нашей", "пожалуйста"
     )
 
+    // Слова, которыми можно отделить имя от текста: «напиши в вк рус даулетов текст привет»
+    private val nameEnd = setOf("что", "текст", "сообщение")
+
+    private val telegramHints = listOf(
+        "telegram", "nekogram", "cherrygram", "nagram", "exteragram", "forkgram", "challegram"
+    )
+
     private val whatsappRe = Regex("^(?:ва|во)(?:тс|тц|ц)[ао]п{1,2}[а-я]{0,2}$")
     private val telegramRe = Regex("^(?:телег[а-я]*|тг)$")
 
@@ -84,6 +91,66 @@ object MessageActions {
             d = "7$d"
         }
         return d
+    }
+
+    // Все установленные Telegram: официальный, Telegram X и «модифицированные» (Nekogram, Cherrygram и т.п.)
+    private fun telegramPackages(context: Context): List<String> {
+        val pm = context.packageManager
+        val result = LinkedHashSet<String>()
+        result.add("org.telegram.messenger")
+        result.add("org.telegram.messenger.web")
+        result.add("org.thunderdog.challegram")
+        try {
+            val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (ri in pm.queryIntentActivities(main, 0)) {
+                val pkg = ri.activityInfo.packageName
+                val label = ri.loadLabel(pm).toString().lowercase()
+                if (telegramHints.any { pkg.lowercase().contains(it) || label.contains(it) }) {
+                    result.add(pkg)
+                }
+            }
+        } catch (e: Exception) {
+            CrashLogger.log("ОШИБКА ПОИСКА TELEGRAM", e)
+        }
+        return result.filter { pm.getLaunchIntentForPackage(it) != null }
+    }
+
+    private fun packagesFor(context: Context, app: App): List<String> = when (app) {
+        App.WHATSAPP -> listOf("com.whatsapp", "com.whatsapp.w4b")
+        App.TELEGRAM -> telegramPackages(context)
+        App.VK -> listOf("com.vkontakte.android", "com.vk.im")
+    }
+
+    // Открывает окно «Поделиться» нужного приложения: там можно выбрать любой чат по имени
+    private fun launchShare(context: Context, packages: List<String>, text: String): Boolean {
+        return launch(context, packages) { pkg ->
+            Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text)
+                .setPackage(pkg)
+        }
+    }
+
+    private fun nameWordsByDelimiter(tokens: List<String>): Int {
+        for (i in 1..minOf(3, tokens.size - 1)) {
+            if (tokens[i].lowercase() in nameEnd) return i
+        }
+        return 1
+    }
+
+    /** Текст сообщения из слов команды без первых nameWords слов (имени). Пусто, если текста нет. */
+    fun buildMessage(tokens: List<String>, nameWords: Int): String {
+        var msg = tokens.drop(nameWords).joinToString(" ")
+        msg = msg.replace(Regex("(?iu)^(что|текст|сообщение)\\s+"), "")
+        repeat(2) {
+            msg = msg.replace(
+                Regex("(?iu)[\\s,]*(и\\s+)?(отправь|отправить|отправляй)(\\s+(его|это|сообщение))?\\s*$"),
+                ""
+            )
+        }
+        msg = msg.trim()
+        if (msg.isEmpty()) return ""
+        return msg.replaceFirstChar { it.uppercase() }
     }
 
     private fun launch(context: Context, packages: List<String>, build: (String) -> Intent): Boolean {
@@ -158,14 +225,10 @@ object MessageActions {
             return "Включите службу «Jarvis» в специальных возможностях и повторите команду, сэр."
         }
 
-        // 4) Контакт (поиск по звучанию, имена латиницей тоже находятся)
+        // 4) Контакт из телефонной книги (если он есть, пишем по номеру: так надёжнее всего)
         val hasContacts = ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasContacts && app != App.VK) {
-            PhoneActions.requestPermissions(context, listOf(Manifest.permission.READ_CONTACTS))
-            return "Разрешите доступ к контактам в появившемся окне и повторите команду."
-        }
 
         var nameWords = 1
         var contact: ContactMatcher.Match? = null
@@ -177,62 +240,49 @@ object MessageActions {
                 CrashLogger.log("ОШИБКА ПОИСКА КОНТАКТА ДЛЯ СООБЩЕНИЯ", e)
             }
         }
+
+        // Контакта нет: ищем чат по имени прямо в приложении (ВК, WhatsApp, Telegram)
+        val byName = contact == null
+        if (byName) nameWords = nameWordsByDelimiter(tokens)
+
         val rawNumber: String? = contact?.number
-        if (app != App.VK && rawNumber == null) {
-            return "Не нашёл в контактах «${tokens[0]}», сэр."
-        }
-        val who: String = contact?.name ?: tokens[0]
+        val who: String = contact?.name ?: tokens.take(nameWords).joinToString(" ")
 
         // 5) Текст сообщения
-        var msg = tokens.drop(nameWords).joinToString(" ")
-        msg = msg.replace(Regex("(?iu)^(что|текст|сообщение)\\s+"), "")
-        repeat(2) {
-            msg = msg.replace(
-                Regex("(?iu)[\\s,]*(и\\s+)?(отправь|отправить|отправляй)(\\s+(его|это|сообщение))?\\s*$"),
-                ""
-            )
-        }
-        msg = msg.trim()
-        if (msg.isEmpty()) return "Что написать, сэр?"
-        msg = msg.replaceFirstChar { it.uppercase() }
-        val finalMsg = msg
+        val finalMsg = buildMessage(tokens, nameWords)
+        if (finalMsg.isEmpty()) return "Что написать, сэр?"
 
         val number = if (rawNumber != null) messengerNumber(context, rawNumber) else ""
-        if (app != App.VK && number.length < 7) {
+        if (!byName && app != App.VK && number.length < 7) {
             return "У контакта $who странный номер, сэр. Не смог открыть чат."
         }
 
         // 6) Открываем нужное приложение
-        val launched: Boolean = when (app) {
-            App.WHATSAPP -> {
+        val pkgs = packagesFor(context, app)
+        val launched: Boolean = when {
+            // Чат ищем по имени: открываем окно «Поделиться», в нём есть все чаты
+            byName -> launchShare(context, pkgs, finalMsg)
+            app == App.WHATSAPP -> {
                 val uri = Uri.parse("https://wa.me/$number?text=${Uri.encode(finalMsg)}")
-                launch(context, listOf("com.whatsapp", "com.whatsapp.w4b")) { pkg ->
+                launch(context, pkgs) { pkg ->
                     Intent(Intent.ACTION_VIEW, uri).setPackage(pkg)
                 }
             }
-            App.TELEGRAM -> {
+            app == App.TELEGRAM -> {
                 val uri = Uri.parse("tg://resolve?phone=$number")
-                launch(context, listOf("org.telegram.messenger", "org.telegram.messenger.web")) { pkg ->
+                launch(context, pkgs) { pkg ->
                     Intent(Intent.ACTION_VIEW, uri).setPackage(pkg)
                 }
             }
-            App.VK -> {
-                launch(context, listOf("com.vkontakte.android", "com.vk.im")) { pkg ->
-                    Intent(Intent.ACTION_SEND)
-                        .setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, finalMsg)
-                        .setPackage(pkg)
-                }
-            }
+            else -> launchShare(context, pkgs, finalMsg)
         }
         if (!launched) {
             return "Не нашёл приложение ${app.label} на телефоне, сэр."
         }
 
-        // 7) Передаём задачу службе, она введёт текст в поле «Сообщение» и нажмёт «Отправить»
-        // Для ВКонтакте получателя ищем в списке диалогов по имени (русское и латинское написание)
+        // 7) Передаём задачу службе: она найдёт чат, введёт текст и нажмёт «Отправить»
         val names = ArrayList<String>()
-        if (app == App.VK) {
+        if (app == App.VK || byName) {
             for (w in tokens.take(nameWords)) {
                 if (w.length >= 2) names.add(w.lowercase())
             }
@@ -240,6 +290,8 @@ object MessageActions {
                 if (w.length >= 3) names.add(w.lowercase())
             }
         }
+        val relaunchFn: ((String) -> Boolean)? =
+            if (byName) (fun(txt: String): Boolean = launchShare(context, pkgs, txt)) else null
         JarvisAccessibilityService.startTask(
             JarvisAccessibilityService.MessageTask(
                 text = finalMsg,
@@ -247,7 +299,12 @@ object MessageActions {
                 allowTyping = app != App.VK,
                 appLabel = app.label,
                 who = who,
-                names = names.distinct()
+                names = names.distinct(),
+                needsPick = byName || app == App.VK,
+                tokens = if (byName) tokens.toList() else emptyList(),
+                nameWords = nameWords,
+                packages = pkgs.toSet(),
+                relaunch = relaunchFn
             )
         )
         return "Пишу: $who, ${app.label}. Текст: $finalMsg"
