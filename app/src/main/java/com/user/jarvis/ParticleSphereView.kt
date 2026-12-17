@@ -88,7 +88,6 @@ class ParticleSphereView @JvmOverloads constructor(
     private var glowCenterX = -1f
     private var glowCenterY = -1f
 
-    // Четыре кольца. У каждого своя скорость и направление вращения.
     private val rings = listOf(
         Ring(
             radiusX = 1.95f,
@@ -214,23 +213,32 @@ class ParticleSphereView @JvmOverloads constructor(
         }
     }
 
+    // Повышаем насыщенность и яркость, сохраняя исходный оттенок темы.
+    private fun vividColor(color: Int): Int {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(color, hsl)
+
+        hsl[1] = (hsl[1] * 1.35f + 0.10f)
+            .coerceIn(0f, 1f)
+
+        hsl[2] = hsl[2].coerceIn(0.52f, 0.68f)
+
+        return ColorUtils.HSLToColor(hsl)
+    }
+
     private fun colorFor(m: Mode): Int = when (m) {
-        Mode.IDLE, Mode.SPEAKING -> accent
+        Mode.IDLE,
+        Mode.SPEAKING,
+        Mode.LISTENING,
+        Mode.BACKGROUND -> vividColor(accent)
 
-        Mode.LISTENING -> ColorUtils.blendARGB(
-            accent,
-            Color.WHITE,
-            0.25f
+        Mode.THINKING -> vividColor(
+            Color.parseColor("#FFB300")
         )
 
-        Mode.BACKGROUND -> ColorUtils.blendARGB(
-            accent,
-            Color.parseColor("#05080F"),
-            0.45f
+        Mode.ERROR -> vividColor(
+            Color.parseColor("#FF5252")
         )
-
-        Mode.THINKING -> Color.parseColor("#FFB300")
-        Mode.ERROR -> Color.parseColor("#FF5252")
     }
 
     fun setAccent(color: Int) {
@@ -245,6 +253,7 @@ class ParticleSphereView @JvmOverloads constructor(
 
         mode = newMode
         targetColor = colorFor(newMode)
+        glowShader = null
         invalidate()
     }
 
@@ -255,7 +264,6 @@ class ParticleSphereView @JvmOverloads constructor(
         targetScale = 1f + clamped * 0.35f
     }
 
-    // Совместимость со старым кодом.
     fun setListening(listening: Boolean) {
         setMode(
             if (listening) Mode.LISTENING else Mode.IDLE
@@ -266,7 +274,6 @@ class ParticleSphereView @JvmOverloads constructor(
         }
     }
 
-    // Взрыв при открытой клавиатуре.
     fun setExploded(exploded: Boolean) {
         targetExplosionProgress = if (exploded) 1.5f else 0f
     }
@@ -309,10 +316,7 @@ class ParticleSphereView @JvmOverloads constructor(
     ) {
         canvas.save()
 
-        // Вращение кольца вокруг центра сферы.
         canvas.rotate(rotationDegrees, cx, cy)
-
-        // Наклон самого кольца.
         canvas.rotate(tilt, cx, cy)
 
         ringRect.set(
@@ -326,10 +330,9 @@ class ParticleSphereView @JvmOverloads constructor(
 
         val startAngle = if (front) 0f else 180f
 
-        // Широкое внешнее свечение.
         ringPaint.strokeWidth = lineWidth * 5f
         ringPaint.alpha = (
-            alpha * 0.18f * fade
+            alpha * 0.28f * fade
         ).toInt().coerceIn(0, 255)
 
         canvas.drawArc(
@@ -340,10 +343,9 @@ class ParticleSphereView @JvmOverloads constructor(
             ringPaint
         )
 
-        // Среднее свечение.
         ringPaint.strokeWidth = lineWidth * 2.4f
         ringPaint.alpha = (
-            alpha * 0.45f * fade
+            alpha * 0.65f * fade
         ).toInt().coerceIn(0, 255)
 
         canvas.drawArc(
@@ -354,7 +356,6 @@ class ParticleSphereView @JvmOverloads constructor(
             ringPaint
         )
 
-        // Яркая основная линия.
         ringPaint.strokeWidth = lineWidth
         ringPaint.alpha = (
             alpha * fade
@@ -384,7 +385,6 @@ class ParticleSphereView @JvmOverloads constructor(
                 ringPhase * ring.speed * ring.direction +
                 ring.phaseOffset
 
-            // Canvas.rotate использует градусы, не радианы.
             val angleDegrees = Math.toDegrees(
                 angleRadians.toDouble()
             ).toFloat()
@@ -428,9 +428,9 @@ class ParticleSphereView @JvmOverloads constructor(
                 cy,
                 glowSize,
                 intArrayOf(
-                    ColorUtils.setAlphaComponent(currentColor, 190),
-                    ColorUtils.setAlphaComponent(currentColor, 110),
-                    ColorUtils.setAlphaComponent(currentColor, 38),
+                    ColorUtils.setAlphaComponent(currentColor, 245),
+                    ColorUtils.setAlphaComponent(currentColor, 165),
+                    ColorUtils.setAlphaComponent(currentColor, 65),
                     ColorUtils.setAlphaComponent(currentColor, 0)
                 ),
                 floatArrayOf(
@@ -507,9 +507,8 @@ class ParticleSphereView @JvmOverloads constructor(
 
             if (alpha <= 0) continue
 
-            // Усиленное свечение ближних частиц.
             if (depth > 0.68f) {
-                paint.alpha = (alpha * 0.35f).toInt()
+                paint.alpha = (alpha * 0.55f).toInt()
 
                 canvas.drawCircle(
                     screenX,
@@ -518,7 +517,7 @@ class ParticleSphereView @JvmOverloads constructor(
                     paint
                 )
 
-                paint.alpha = (alpha * 0.65f).toInt()
+                paint.alpha = (alpha * 0.85f).toInt()
 
                 canvas.drawCircle(
                     screenX,
@@ -566,7 +565,6 @@ class ParticleSphereView @JvmOverloads constructor(
             breathe *
             (1f - explosionProgress * 0.5f)
 
-        // Яркий ореол за сферой.
         drawSphereGlow(
             canvas,
             cx,
@@ -575,7 +573,6 @@ class ParticleSphereView @JvmOverloads constructor(
             fade
         )
 
-        // Задние половины всех четырёх колец.
         if (fade > 0.02f) {
             drawAllRings(
                 canvas,
@@ -587,7 +584,6 @@ class ParticleSphereView @JvmOverloads constructor(
             )
         }
 
-        // Частицы сферы.
         drawParticles(
             canvas,
             cx,
@@ -596,7 +592,6 @@ class ParticleSphereView @JvmOverloads constructor(
             fade
         )
 
-        // Передние половины всех четырёх колец.
         if (fade > 0.02f) {
             drawAllRings(
                 canvas,
