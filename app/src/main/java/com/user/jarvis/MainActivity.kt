@@ -1,43 +1,57 @@
-
 package com.user.jarvis
 
 import android.Manifest
-import android.app.ActivityManager
+import android.animation.ValueAnimator
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.FrameLayout
 import android.widget.VideoView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.system.exitProcess
 
 class MainActivity : AppCompatActivity() {
 
     private var statusText: TextView? = null
+    private var batteryText: TextView? = null
+    private var batteryBolt: ImageView? = null
+    private var hintText: TextView? = null
+    private var micContainer: View? = null
+    private var micButton: View? = null
+    private var micGlow: View? = null
+    private var micSmallButton: ImageView? = null
     private var sphere: ParticleSphereView? = null
     private var voice: VoiceRecognitionManager? = null
     private var chatContainer: LinearLayout? = null
@@ -48,11 +62,40 @@ class MainActivity : AppCompatActivity() {
 
     private var isListening = false
     private var backgroundModeOn = false
+    private var resumeBackgroundAfterVoice = false
     private var attachedPhotoUri: Uri? = null
     private var isKeyboardVisible = false
 
     private lateinit var prefs: SharedPreferences
-    private var wakeWordEnabled = false
+
+    private var accent = Color.parseColor("#00E5FF")
+    private var thinkingUntil = 0L
+    private var speakingUntil = 0L
+    private var errorUntil = 0L
+    private var micPulse: ValueAnimator? = null
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+
+    // Раз в четверть секунды обновляем состояние сферы (слушает, думает, говорит, спит)
+    private val ticker = object : Runnable {
+        override fun run() {
+            val mode = computeMode()
+            sphere?.setMode(mode)
+            if (mode == ParticleSphereView.Mode.LISTENING || mode == ParticleSphereView.Mode.SPEAKING) {
+                startMicPulse()
+            } else {
+                stopMicPulse()
+            }
+            uiHandler.postDelayed(this, 250L)
+        }
+    }
+
+    private var batteryReceiverRegistered = false
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            updateBattery(intent)
+        }
+    }
 
     private val pickPhotoForChat =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -63,19 +106,17 @@ class MainActivity : AppCompatActivity() {
             addImageMessageToChat(uri, isUser = true)
         }
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         CrashLogger.init(applicationContext)
+        JarvisUiState.init(applicationContext)
 
         prefs = getSharedPreferences(
             "jarvis_settings",
             Context.MODE_PRIVATE
-        )
-
-        wakeWordEnabled = prefs.getBoolean(
-            "wake_word_enabled",
-            false
         )
 
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -95,12 +136,21 @@ class MainActivity : AppCompatActivity() {
             setContentView(R.layout.activity_main)
 
             statusText = findViewById(R.id.statusText)
+            batteryText = findViewById(R.id.batteryText)
+            batteryBolt = findViewById(R.id.batteryBolt)
+            hintText = findViewById(R.id.hintText)
+            micContainer = findViewById(R.id.micContainer)
+            micButton = findViewById(R.id.micButton)
+            micGlow = findViewById(R.id.micGlow)
+            micSmallButton = findViewById(R.id.micSmallButton)
             sphere = findViewById(R.id.particleSphere)
             chatContainer = findViewById(R.id.chatContainer)
             chatScrollView = findViewById(R.id.chatScrollView)
             chatInput = findViewById(R.id.chatInput)
             attachedPhotoBar = findViewById(R.id.attachedPhotoBar)
             settingsButton = findViewById(R.id.settingsButton)
+
+            applyTheme()
 
             val permissionsNeeded = mutableListOf<String>()
 
@@ -110,9 +160,7 @@ class MainActivity : AppCompatActivity() {
                     Manifest.permission.RECORD_AUDIO
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
-                permissionsNeeded.add(
-                    Manifest.permission.RECORD_AUDIO
-                )
+                permissionsNeeded.add(Manifest.permission.RECORD_AUDIO)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -122,9 +170,7 @@ class MainActivity : AppCompatActivity() {
                         Manifest.permission.POST_NOTIFICATIONS
                     ) != PackageManager.PERMISSION_GRANTED
                 ) {
-                    permissionsNeeded.add(
-                        Manifest.permission.POST_NOTIFICATIONS
-                    )
+                    permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
 
@@ -141,11 +187,17 @@ class MainActivity : AppCompatActivity() {
             JarvisCore.onStatusUpdate = { text ->
                 runOnUiThread {
                     statusText?.text = text
+                    noteStatus(text)
                 }
             }
 
             JarvisCore.onChatReply = { reply ->
                 runOnUiThread {
+                    // пока Джарвис отвечает, сфера «говорит»
+                    thinkingUntil = 0L
+                    speakingUntil = System.currentTimeMillis() +
+                        (400L + reply.length * 65L).coerceAtMost(9000L)
+
                     addTextMessageToChat(
                         reply,
                         isUser = false
@@ -159,7 +211,7 @@ class MainActivity : AppCompatActivity() {
                 onResult = { heard ->
                     runOnUiThread {
                         isListening = false
-                        sphere?.setListening(false)
+                        resumeBackgroundIfNeeded()
                         processUserMessage(heard)
                     }
                 },
@@ -167,10 +219,14 @@ class MainActivity : AppCompatActivity() {
                 onError = {
                     runOnUiThread {
                         isListening = false
-                        sphere?.setListening(false)
+                        resumeBackgroundIfNeeded()
 
                         statusText?.text =
                             "Не расслышал, нажмите на сферу"
+                        JarvisUiState.log(
+                            JarvisUiState.Kind.ERROR,
+                            "Ошибка: команда не распознана"
+                        )
                     }
                 },
 
@@ -181,99 +237,37 @@ class MainActivity : AppCompatActivity() {
                 }
             )
 
-            sphere?.setOnClickListener {
-                if (
-                    ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.RECORD_AUDIO
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    ActivityCompat.requestPermissions(
-                        this,
-                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                        1
-                    )
-
-                    return@setOnClickListener
-                }
-
-                if (backgroundModeOn) {
-                    toggleBackgroundMode()
-                }
-
-                if (isListening) {
-                    voice?.cancel()
-
-                    isListening = false
-                    sphere?.setListening(false)
-
-                    statusText?.text = "Джарвис готов"
-                } else {
-                    JarvisCore.stopSpeaking()
-
-                    statusText?.text = "Слушаю..."
-                    sphere?.setListening(true)
-
-                    isListening = true
-                    voice?.startListening()
-                }
-            }
+            sphere?.setOnClickListener { toggleVoiceInput() }
+            micButton?.setOnClickListener { toggleVoiceInput() }
+            micSmallButton?.setOnClickListener { toggleVoiceInput() }
 
             // Обычное нажатие открывает настройки.
             settingsButton?.setOnClickListener {
-                showSettingsBottomSheet()
+                startActivity(Intent(this, SettingsActivity::class.java))
             }
 
-            // Долгое нажатие открывает журнал.
+            // Долгое нажатие открывает технический журнал (как раньше).
             settingsButton?.setOnLongClickListener {
-                androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("Журнал Jarvis")
-                    .setMessage(CrashLogger.getLog())
-                    .setPositiveButton("Закрыть", null)
-                    .setNeutralButton("Копировать") { _, _ ->
-
-                        val clipboard =
-                            getSystemService(
-                                Context.CLIPBOARD_SERVICE
-                            ) as android.content.ClipboardManager
-
-                        val clip =
-                            android.content.ClipData.newPlainText(
-                                "Jarvis log",
-                                CrashLogger.getLog()
-                            )
-
-                        clipboard.setPrimaryClip(clip)
-
-                        Toast.makeText(
-                            this,
-                            "Журнал скопирован",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    .show()
-
+                showTechLogDialog()
                 true
             }
 
             setupKeyboardListener()
 
-            findViewById<Button>(
-                R.id.attachPhotoButton
-            )?.setOnClickListener {
+            findViewById<View>(R.id.attachPhotoButton)?.setOnClickListener {
                 pickPhotoForChat.launch("image/*")
             }
 
-            findViewById<TextView>(
-                R.id.removePhotoBtn
-            )?.setOnClickListener {
+            findViewById<View>(R.id.emojiButton)?.setOnClickListener {
+                showEmojiPicker()
+            }
+
+            findViewById<TextView>(R.id.removePhotoBtn)?.setOnClickListener {
                 attachedPhotoUri = null
                 attachedPhotoBar?.visibility = View.GONE
             }
 
-            findViewById<Button>(
-                R.id.sendButton
-            )?.setOnClickListener {
+            findViewById<View>(R.id.sendButton)?.setOnClickListener {
                 val text = chatInput
                     ?.text
                     ?.toString()
@@ -310,10 +304,141 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Тема, состояние сферы, батарея ----------
+
+    private fun applyTheme() {
+        accent = JarvisSettings.accent(this)
+        try {
+            ThemeUtil.apply(findViewById<ViewGroup>(android.R.id.content), accent)
+        } catch (e: Exception) {
+            CrashLogger.log("ОШИБКА ТЕМЫ", e)
+        }
+        statusText?.setTextColor(accent)
+        batteryText?.setTextColor(accent)
+        settingsButton?.setColorFilter(accent)
+        hintText?.setTextColor(ColorUtils.setAlphaComponent(Color.WHITE, 0xE6))
+        sphere?.setAccent(accent)
+    }
+
+    private fun computeMode(): ParticleSphereView.Mode {
+        val now = System.currentTimeMillis()
+        return when {
+            now < errorUntil -> ParticleSphereView.Mode.ERROR
+            isListening || JarvisUiState.commandListening -> ParticleSphereView.Mode.LISTENING
+            now < thinkingUntil -> ParticleSphereView.Mode.THINKING
+            now < speakingUntil -> ParticleSphereView.Mode.SPEAKING
+            backgroundModeOn -> ParticleSphereView.Mode.BACKGROUND
+            else -> ParticleSphereView.Mode.IDLE
+        }
+    }
+
+    // По тексту статуса понимаем, что Джарвис сейчас делает
+    private fun noteStatus(text: String) {
+        val l = text.lowercase()
+        val now = System.currentTimeMillis()
+
+        thinkingUntil = if (
+            l.startsWith("думаю") || l.startsWith("ищу") || l.startsWith("смотрю") ||
+            l.startsWith("генерирую") || l.startsWith("редактирую") ||
+            l.startsWith("загружаю") || l.startsWith("копирую")
+        ) {
+            now + 20000L
+        } else {
+            0L
+        }
+
+        if (l.startsWith("ошибк") || l.startsWith("не удалось") || l.contains("не найден")) {
+            errorUntil = now + 3000L
+        }
+    }
+
+    private fun startMicPulse() {
+        if (micPulse?.isRunning == true) return
+        val glow = micGlow ?: return
+        micPulse = ValueAnimator.ofFloat(1f, 1.16f).apply {
+            duration = 650
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener {
+                val v = it.animatedValue as Float
+                glow.scaleX = v
+                glow.scaleY = v
+            }
+            start()
+        }
+    }
+
+    private fun stopMicPulse() {
+        val anim = micPulse ?: return
+        anim.cancel()
+        micPulse = null
+        micGlow?.scaleX = 1f
+        micGlow?.scaleY = 1f
+    }
+
+    private fun updateBattery(intent: Intent?) {
+        if (intent == null) return
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) {
+            batteryText?.text = "${level * 100 / scale}%"
+        }
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        batteryBolt?.visibility = if (plugged) View.VISIBLE else View.GONE
+    }
+
+    // ---------- Голос ----------
+
+    private fun toggleVoiceInput() {
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                1
+            )
+            return
+        }
+
+        if (isListening) {
+            voice?.cancel()
+
+            isListening = false
+            statusText?.text = "Джарвис готов"
+            resumeBackgroundIfNeeded()
+            return
+        }
+
+        // Микрофон нужен приложению: на время выключаем фоновую службу и потом включаем обратно
+        if (backgroundModeOn) {
+            resumeBackgroundAfterVoice = true
+            BackgroundMode.setEnabled(this, false)
+            backgroundModeOn = false
+        }
+
+        JarvisCore.stopSpeaking()
+
+        statusText?.text = "Слушаю..."
+        isListening = true
+        voice?.startListening()
+    }
+
+    private fun resumeBackgroundIfNeeded() {
+        if (!resumeBackgroundAfterVoice) return
+        resumeBackgroundAfterVoice = false
+        if (!backgroundModeOn && BackgroundMode.startQuietly(this)) {
+            backgroundModeOn = true
+        }
+    }
+
+    // ---------- Клавиатура: чат и сфера ----------
+
     private fun setupKeyboardListener() {
-        val rootView = findViewById<View>(
-            android.R.id.content
-        )
+        val rootView = findViewById<View>(android.R.id.content)
 
         rootView.viewTreeObserver.addOnGlobalLayoutListener(
             object : ViewTreeObserver.OnGlobalLayoutListener {
@@ -323,26 +448,25 @@ class MainActivity : AppCompatActivity() {
 
                     rootView.getWindowVisibleDisplayFrame(r)
 
-                    val screenHeight =
-                        rootView.rootView.height
-
-                    val keypadHeight =
-                        screenHeight - r.bottom
-
-                    val isVisibleNow =
-                        keypadHeight > screenHeight * 0.15
+                    val screenHeight = rootView.rootView.height
+                    val keypadHeight = screenHeight - r.bottom
+                    val isVisibleNow = keypadHeight > screenHeight * 0.15
 
                     if (isVisibleNow != isKeyboardVisible) {
                         isKeyboardVisible = isVisibleNow
 
                         if (isKeyboardVisible) {
                             sphere?.setExploded(true)
-                            chatScrollView?.visibility =
-                                View.VISIBLE
+                            chatScrollView?.visibility = View.VISIBLE
+                            hintText?.visibility = View.GONE
+                            micContainer?.visibility = View.GONE
+                            micSmallButton?.visibility = View.VISIBLE
                         } else {
                             sphere?.setExploded(false)
-                            chatScrollView?.visibility =
-                                View.INVISIBLE
+                            chatScrollView?.visibility = View.INVISIBLE
+                            hintText?.visibility = View.VISIBLE
+                            micContainer?.visibility = View.VISIBLE
+                            micSmallButton?.visibility = View.GONE
                         }
                     }
                 }
@@ -352,138 +476,126 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyTheme()
         syncBackgroundButtonState()
-    }
 
-    private fun isListeningServiceRunning(): Boolean {
-        val manager =
-            getSystemService(
-                Context.ACTIVITY_SERVICE
-            ) as ActivityManager
-
-        @Suppress("DEPRECATION")
-        for (service in manager.getRunningServices(Int.MAX_VALUE)) {
-            if (
-                JarvisListeningService::class.java.name ==
-                service.service.className
-            ) {
-                return true
+        if (!batteryReceiverRegistered) {
+            try {
+                val sticky = ContextCompat.registerReceiver(
+                    this,
+                    batteryReceiver,
+                    IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                batteryReceiverRegistered = true
+                updateBattery(sticky)
+            } catch (e: Exception) {
+                CrashLogger.log("ОШИБКА БАТАРЕИ", e)
             }
         }
 
-        return false
+        uiHandler.removeCallbacks(ticker)
+        uiHandler.post(ticker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        uiHandler.removeCallbacks(ticker)
+        stopMicPulse()
+
+        if (batteryReceiverRegistered) {
+            try {
+                unregisterReceiver(batteryReceiver)
+            } catch (_: Exception) {
+            }
+            batteryReceiverRegistered = false
+        }
     }
 
     private fun syncBackgroundButtonState() {
-        backgroundModeOn = isListeningServiceRunning()
+        backgroundModeOn = BackgroundMode.isRunning(this)
+
+        hintText?.text = if (backgroundModeOn) {
+            "Скажи: Джарвис, открой ватсап"
+        } else {
+            "Нажми на шар, чтобы говорить"
+        }
     }
 
-    private fun showSettingsBottomSheet() {
-        syncBackgroundButtonState()
+    // ---------- Технический журнал (как раньше) ----------
 
-        val bottomSheetDialog = BottomSheetDialog(this)
+    private fun showTechLogDialog() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Журнал Jarvis")
+            .setMessage(CrashLogger.getLog())
+            .setPositiveButton("Закрыть", null)
+            .setNeutralButton("Копировать") { _, _ ->
 
-        val sheetView = layoutInflater.inflate(
-            R.layout.sheet_settings,
-            null
+                val clipboard =
+                    getSystemService(
+                        Context.CLIPBOARD_SERVICE
+                    ) as android.content.ClipboardManager
+
+                val clip =
+                    android.content.ClipData.newPlainText(
+                        "Jarvis log",
+                        CrashLogger.getLog()
+                    )
+
+                clipboard.setPrimaryClip(clip)
+
+                Toast.makeText(
+                    this,
+                    "Журнал скопирован",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .show()
+    }
+
+    // ---------- Смайлики ----------
+
+    private fun showEmojiPicker() {
+        val emojis = listOf(
+            "😀", "😁", "😂", "🤣", "😊", "😍",
+            "😘", "😎", "🤔", "😢", "😡", "😴",
+            "👍", "👎", "👌", "🙏", "👋", "💪",
+            "🔥", "❤️", "✨", "🎉", "💡", "🤖",
+            "🚀", "🎵", "📱", "⭐", "✅", "❌"
         )
 
-        bottomSheetDialog.setContentView(sheetView)
-
-        val switchBackground =
-            sheetView.findViewById<Switch>(
-                R.id.switchBackground
-            )
-
-        val switchWakeWord =
-            sheetView.findViewById<Switch>(
-                R.id.switchWakeWord
-            )
-
-        val switchRude =
-            sheetView.findViewById<Switch>(
-                R.id.switchRude
-            )
-
-        val btnClose =
-            sheetView.findViewById<Button>(
-                R.id.btnCloseSheet
-            )
-
-        switchBackground.isChecked = backgroundModeOn
-        switchWakeWord.isChecked = wakeWordEnabled
-        switchRude.isChecked = Personality.rudeModeEnabled
-
-        switchBackground.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked != backgroundModeOn) {
-                toggleBackgroundMode()
-            }
+        val grid = GridLayout(this).apply {
+            columnCount = 6
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
 
-        switchWakeWord.setOnCheckedChangeListener { _, isChecked ->
-            wakeWordEnabled = isChecked
+        var dialog: androidx.appcompat.app.AlertDialog? = null
 
-            prefs.edit()
-                .putBoolean("wake_word_enabled", isChecked)
-                .apply()
-
-            if (isChecked) {
-                if (
-                    ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.RECORD_AUDIO
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    ActivityCompat.requestPermissions(
-                        this,
-                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                        1
-                    )
-                } else {
-                    if (!backgroundModeOn) {
-                        toggleBackgroundMode()
+        for (e in emojis) {
+            val tv = TextView(this).apply {
+                text = e
+                textSize = 26f
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener {
+                    val input = chatInput
+                    if (input != null) {
+                        val pos = input.selectionStart.coerceAtLeast(0)
+                        input.text.insert(pos, e)
                     }
+                    dialog?.dismiss()
                 }
-
-                addTextMessageToChat(
-                    "Разрешение получено. Теперь я слушаю слово «Джарвис» в фоне.",
-                    isUser = false
-                )
-            } else {
-                if (backgroundModeOn) {
-                    toggleBackgroundMode()
-                }
-
-                addTextMessageToChat(
-                    "Постоянное прослушивание отключено.",
-                    isUser = false
-                )
             }
+            grid.addView(tv)
         }
 
-        switchRude.setOnCheckedChangeListener { _, isChecked ->
-            Personality.rudeModeEnabled = isChecked
-
-            val msg = if (isChecked) {
-                "Дерзкий режим включён."
-            } else {
-                "Вежливый режим, сэр."
-            }
-
-            addTextMessageToChat(
-                msg,
-                isUser = false
-            )
-
-            JarvisCore.speakQuick(msg)
-        }
-
-        btnClose.setOnClickListener {
-            bottomSheetDialog.dismiss()
-        }
-
-        bottomSheetDialog.show()
+        dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setView(grid)
+            .create()
+        dialog?.show()
     }
+
+    // ---------- Сообщения ----------
 
     private fun processUserMessage(text: String) {
         try {
@@ -495,6 +607,11 @@ class MainActivity : AppCompatActivity() {
                 isUser = true
             )
 
+            JarvisUiState.log(
+                JarvisUiState.Kind.OK,
+                "Команда: $displayText"
+            )
+
             val lower = displayText.lowercase()
             val photoToEdit = attachedPhotoUri
 
@@ -504,6 +621,7 @@ class MainActivity : AppCompatActivity() {
 
                 statusText?.text =
                     "Редактирую фото в облаке..."
+                noteStatus("Редактирую фото в облаке...")
 
                 addTextMessageToChat(
                     "Принял, сэр. Обрабатываю изображение...",
@@ -521,6 +639,7 @@ class MainActivity : AppCompatActivity() {
 
                         res.onSuccess { savedUri ->
                             statusText?.text = "Фото готово!"
+                            noteStatus("Фото готово!")
 
                             addImageMessageToChat(
                                 savedUri,
@@ -539,6 +658,7 @@ class MainActivity : AppCompatActivity() {
 
                             statusText?.text =
                                 "Ошибка редактирования"
+                            noteStatus("Ошибка редактирования")
 
                             addTextMessageToChat(
                                 "Ошибка: ${err.message}",
@@ -558,6 +678,7 @@ class MainActivity : AppCompatActivity() {
 
             if (ImageEditorManager.isGenerateCommand(lower)) {
                 statusText?.text = "Генерирую картинку..."
+                noteStatus("Генерирую картинку...")
 
                 addTextMessageToChat(
                     "Создаю изображение по вашему описанию...",
@@ -574,6 +695,7 @@ class MainActivity : AppCompatActivity() {
 
                         res.onSuccess { savedUri ->
                             statusText?.text = "Картинка готова!"
+                            noteStatus("Картинка готова!")
 
                             addImageMessageToChat(
                                 savedUri,
@@ -592,6 +714,7 @@ class MainActivity : AppCompatActivity() {
 
                             statusText?.text =
                                 "Ошибка генерации"
+                            noteStatus("Ошибка генерации")
 
                             addTextMessageToChat(
                                 "Ошибка генерации: ${err.message}",
@@ -622,58 +745,75 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun bubbleBackground(isUser: Boolean): GradientDrawable {
+        val big = dp(20).toFloat()
+        val small = dp(5).toFloat()
+
+        return GradientDrawable().apply {
+            if (isUser) {
+                setColor(Color.parseColor("#E6071826"))
+                setStroke(dp(1), ColorUtils.setAlphaComponent(accent, 0xCC))
+                // хвостик справа внизу
+                cornerRadii = floatArrayOf(big, big, big, big, small, small, big, big)
+            } else {
+                setColor(Color.parseColor("#E61B2733"))
+                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                // хвостик слева внизу
+                cornerRadii = floatArrayOf(big, big, big, big, big, big, small, small)
+            }
+        }
+    }
+
     private fun addTextMessageToChat(
         message: String,
         isUser: Boolean
     ) {
         val container = chatContainer ?: return
 
-        val tv = TextView(this).apply {
-            text = if (isUser) {
-                "Вы: $message"
-            } else {
-                "Джарвис: $message"
-            }
-
-            setTextColor(
-                if (isUser) {
-                    Color.WHITE
-                } else {
-                    Color.parseColor("#00E5FF")
-                }
-            )
-
-            textSize = 14f
-            setPadding(24, 16, 24, 16)
-
-            setBackgroundColor(
-                if (isUser) {
-                    Color.parseColor("#142238")
-                } else {
-                    Color.parseColor("#0B1320")
-                }
-            )
+        val bubble = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(11), dp(16), dp(8))
+            background = bubbleBackground(isUser)
 
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = if (isUser) {
-                    Gravity.END
-                } else {
-                    Gravity.START
-                }
-
-                setMargins(0, 6, 0, 6)
+                gravity = if (isUser) Gravity.END else Gravity.START
+                setMargins(0, dp(6), 0, dp(6))
             }
         }
 
-        container.addView(tv)
+        val tv = TextView(this).apply {
+            text = message
+            setTextColor(if (isUser) Color.WHITE else Color.parseColor("#E8FFFF"))
+            textSize = 16f
+            maxWidth = (resources.displayMetrics.widthPixels * 0.74f).toInt()
+        }
+
+        val timeText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val time = TextView(this).apply {
+            text = if (isUser) "$timeText ✓✓" else timeText
+            setTextColor(if (isUser) accent else Color.parseColor("#8FA3B0"))
+            textSize = 11f
+        }
+
+        bubble.addView(tv)
+        bubble.addView(
+            time,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.END
+                topMargin = dp(3)
+            }
+        )
+
+        container.addView(bubble)
 
         chatScrollView?.post {
-            chatScrollView?.fullScroll(
-                View.FOCUS_DOWN
-            )
+            chatScrollView?.fullScroll(View.FOCUS_DOWN)
         }
     }
 
@@ -692,12 +832,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = if (isUser) {
-                    Gravity.END
-                } else {
-                    Gravity.START
-                }
-
+                gravity = if (isUser) Gravity.END else Gravity.START
                 setMargins(0, 8, 0, 8)
             }
 
@@ -712,51 +847,13 @@ class MainActivity : AppCompatActivity() {
         container.addView(iv)
 
         chatScrollView?.post {
-            chatScrollView?.fullScroll(
-                View.FOCUS_DOWN
-            )
-        }
-    }
-
-    private fun toggleBackgroundMode() {
-        val serviceIntent = Intent(
-            this,
-            JarvisListeningService::class.java
-        )
-
-        if (!backgroundModeOn) {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(
-                    this,
-                    "Разрешите показ поверх других окон",
-                    Toast.LENGTH_LONG
-                ).show()
-
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                )
-
-                return
-            }
-
-            ContextCompat.startForegroundService(
-                this,
-                serviceIntent
-            )
-
-            backgroundModeOn = true
-
-        } else {
-            stopService(serviceIntent)
-            backgroundModeOn = false
+            chatScrollView?.fullScroll(View.FOCUS_DOWN)
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        uiHandler.removeCallbacks(ticker)
         voice?.destroy()
     }
 
