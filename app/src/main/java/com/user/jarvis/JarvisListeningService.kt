@@ -2,7 +2,9 @@ package com.user.jarvis
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
@@ -13,6 +15,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -24,6 +27,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 
@@ -88,6 +92,9 @@ class JarvisListeningService : Service() {
     private var googleActive = false
 
     private var voice: VoiceRecognitionManager? = null
+
+    // Не даёт процессору заснуть при выключенном экране (без этого HiOS/Tecno усыпляет прослушивание)
+    private var wakeLock: PowerManager.WakeLock? = null
     private val googleTimeout = Runnable { finishGoogle(null) }
 
     companion object {
@@ -170,10 +177,47 @@ class JarvisListeningService : Service() {
         private val messageVerb = Regex("^(?:напи[а-я]*|отправ[а-я]*|пошли|скинь|кинь|черкни|шли)$")
     }
 
+
+    // ---------- Чувствительность (ползунок в настройках, 0..100, 50 = как раньше) ----------
+
+    private fun sens(): Int = JarvisSettings.sensitivity(applicationContext)
+
+    // 2.0 (строго) ... 1.0 (как раньше) ... 0.5 (очень чутко)
+    private fun sensScale(): Double = Math.pow(2.0, (50 - sens()) / 50.0)
+
+    private fun minRmsNow(): Double = MIN_RMS * sensScale()
+    private fun maxRmsNow(): Double = MAX_RMS * sensScale()
+    private fun minWakeRmsNow(): Double = MIN_WAKE_RMS * sensScale()
+    private fun minConfNow(): Double = (MIN_CONF + (50 - sens()) / 50.0 * 0.15).coerceIn(0.5, 0.9)
+    private fun maxWakeStartNow(): Double = MAX_WAKE_START_SEC + (sens() - 50) / 50.0 * 0.4
+
+    private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:listening")
+            wl.setReferenceCounted(false)
+            wl.acquire()
+            wakeLock = wl
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА WAKE_LOCK", e)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
+    }
+
     override fun onCreate() {
         super.onCreate()
         running = true
         CrashLogger.init(applicationContext)
+        JarvisUiState.init(applicationContext)
 
         try {
             startForegroundWithNotification()
@@ -183,6 +227,12 @@ class JarvisListeningService : Service() {
             stopSelf()
             return
         }
+
+        acquireWakeLock()
+        JarvisUiState.serviceRunning = true
+        JarvisUiState.micOk = false
+        JarvisUiState.serviceStatus = "Загружаю модель распознавания…"
+        JarvisUiState.log(JarvisUiState.Kind.INFO, "Сервис голосового помощника запущен")
 
         JarvisCore.init(applicationContext)
 
@@ -200,6 +250,8 @@ class JarvisListeningService : Service() {
                     dir = findModelDir()
                 }
                 if (dir == null) {
+                    JarvisUiState.serviceStatus = "Нет модели Vosk (положи её в Загрузки)"
+                    JarvisUiState.log(JarvisUiState.Kind.ERROR, "Ошибка: модель распознавания Vosk не найдена")
                     JarvisCore.speakQuick("Не получилось. Положи папку vosk-model-small-ru-0.22 в Загрузки и перезапусти фоновый режим.")
                     return@execute
                 }
@@ -369,8 +421,18 @@ class JarvisListeningService : Service() {
 
     // ---------- Запись звука ----------
 
-    private fun dbg(msg: String) {
+    private fun fileLog(msg: String) {
         CrashLogger.log("[Фон] $msg")
+    }
+
+    private fun dbg(msg: String) {
+        fileLog(msg)
+        JarvisUiState.live(JarvisUiState.Kind.INFO, msg)
+    }
+
+    private fun warn(msg: String) {
+        fileLog(msg)
+        JarvisUiState.live(JarvisUiState.Kind.WARN, msg)
     }
 
     private fun startAudioLoop() {
@@ -391,6 +453,11 @@ class JarvisListeningService : Service() {
     }
 
     private fun openMic(): AudioRecord? {
+        return openMicWith(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            ?: openMicWith(MediaRecorder.AudioSource.MIC)
+    }
+
+    private fun openMicWith(source: Int): AudioRecord? {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE_INT,
             AudioFormat.CHANNEL_IN_MONO,
@@ -402,7 +469,7 @@ class JarvisListeningService : Service() {
         }
         val r = try {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                source,
                 SAMPLE_RATE_INT,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -445,6 +512,7 @@ class JarvisListeningService : Service() {
     private fun audioLoop() {
         var record: AudioRecord? = null
         var openFails = 0
+        var silentChunks = 0
         val buf = ShortArray(CHUNK)
         val preRoll = ArrayDeque<ShortArray>()
         val utt = ArrayList<ShortArray>()
@@ -473,15 +541,24 @@ class JarvisListeningService : Service() {
                 if (record == null) {
                     record = openMic()
                     if (record == null) {
+                        // Раньше после 30 неудач прослушивание навсегда останавливалось. Теперь пробуем снова и снова.
                         openFails++
-                        if (openFails >= 30) {
-                            CrashLogger.log("Микрофон не открылся 30 раз подряд, прослушивание остановлено")
-                            break
+                        JarvisUiState.micOk = false
+                        JarvisUiState.serviceStatus = "Микрофон недоступен, пробую снова…"
+                        if (openFails == 1 || openFails % 20 == 0) {
+                            fileLog("Микрофон не открылся ($openFails раз подряд), продолжаю пробовать")
+                            JarvisUiState.live(JarvisUiState.Kind.ERROR, "Микрофон не открылся ($openFails)")
                         }
-                        Thread.sleep(500)
+                        Thread.sleep(if (openFails < 10) 500L else 3000L)
                         continue
                     }
+                    if (openFails > 0) {
+                        dbg("Микрофон снова открыт после $openFails неудач")
+                    }
                     openFails = 0
+                    silentChunks = 0
+                    JarvisUiState.micOk = true
+                    JarvisUiState.serviceStatus = "Слушаю: жду слово «Джарвис»"
                 }
 
                 val rec = record ?: continue
@@ -497,7 +574,36 @@ class JarvisListeningService : Service() {
 
                 val chunk = buf.copyOf(n)
                 val level = rms(chunk)
-                val threshold = (noise * NOISE_FACTOR).coerceIn(MIN_RMS, MAX_RMS)
+
+                // Android 12 отдаёт чистые нули, если микрофон занят другим приложением или звонком.
+                // Раньше это не замечалось, и Джарвис становился глухим до перезапуска.
+                var peak = 0
+                for (smp in chunk) {
+                    val a = Math.abs(smp.toInt())
+                    if (a > peak) peak = a
+                }
+                if (peak == 0) {
+                    silentChunks++
+                    if (silentChunks >= 50) {
+                        warn("Микрофон отдаёт тишину 5 секунд подряд, переоткрываю")
+                        JarvisUiState.micOk = false
+                        JarvisUiState.serviceStatus = "Микрофон молчит (занят другим приложением?)"
+                        closeMic(rec)
+                        record = null
+                        silentChunks = 0
+                        inSpeech = false
+                        utt.clear()
+                        preRoll.clear()
+                        Thread.sleep(300)
+                        continue
+                    }
+                } else {
+                    silentChunks = 0
+                }
+
+                val threshold = (noise * NOISE_FACTOR).coerceIn(minRmsNow(), maxRmsNow())
+                JarvisUiState.micLevelRaw = level.toFloat()
+                JarvisUiState.micThreshold = threshold.toFloat()
 
                 if (!inSpeech) {
                     if (level < threshold) noise = noise * 0.97 + level * 0.03
@@ -541,6 +647,7 @@ class JarvisListeningService : Service() {
         } finally {
             closeMic(record)
             audioThread = null
+            JarvisUiState.micOk = false
         }
     }
 
@@ -584,20 +691,39 @@ class JarvisListeningService : Service() {
             }
             state = State.WAKE
 
-            val hit = detectWake(pcm) ?: return
+            val eventsBefore = JarvisUiState.eventCounter
+            val hit = detectWake(pcm)
+            if (hit == null) {
+                // Если detectWake сам не назвал причину, показываем, что это была речь без «Джарвис»
+                if (JarvisUiState.eventCounter == eventsBefore) {
+                    if (JarvisUiState.diagnosticsOpen) {
+                        val heardText = decodeFull(pcm, 0)
+                        if (heardText.isBlank()) {
+                            JarvisUiState.live(JarvisUiState.Kind.WAIT, "Речь без «Джарвис» (слова не разобрал)")
+                        } else {
+                            JarvisUiState.live(JarvisUiState.Kind.WAIT, "Услышал: «$heardText» (нет «Джарвис» в начале)")
+                            JarvisUiState.setRecognized(heardText, false)
+                        }
+                    } else {
+                        JarvisUiState.live(JarvisUiState.Kind.WAIT, "Речь без «Джарвис», игнорирую")
+                    }
+                }
+                return
+            }
 
             // Проверка вторым проходом: полная модель тоже должна услышать «Джарвис» в начале
             if (VERIFY_WITH_FULL_MODEL) {
                 val whole = decodeFull(pcm, 0)
                 if (!startsWithWake(whole, hit.conf)) {
-                    dbg("«Джарвис» отклонён проверкой: полная модель услышала «$whole»")
+                    warn("«Джарвис» отклонён проверкой: полная модель услышала «$whole»")
                     return
                 }
             }
 
             // Команда сказана в той же фразе: «Джарвис, открой ватсап»
             val rest = cleanCommand(decodeFull(pcm, hit.commandFrom))
-            dbg("Слово активации услышано. Vosk понял команду: «$rest»")
+            fileLog("Слово активации услышано. Vosk понял команду: «$rest»")
+            if (rest.isNotBlank()) JarvisUiState.setRecognized(rest, true)
 
             if (rest.isBlank()) {
                 // Одно слово «Джарвис»: фраза должна быть короткой
@@ -695,24 +821,27 @@ class JarvisListeningService : Service() {
             val start = item.optDouble("start", 0.0)
             val end = item.optDouble("end", 0.0)
             val duration = end - start
-            if (conf < MIN_CONF) {
-                dbg("«Джарвис» отклонён: низкая уверенность $conf (нужно $MIN_CONF)")
+            val needConf = minConfNow()
+            if (conf < needConf) {
+                warn("«Джарвис» отклонён: низкая уверенность ${fmt(conf)} (нужно ${fmt(needConf)})")
                 return null
             }
             if (duration < MIN_WAKE_SEC || duration > MAX_WAKE_SEC) {
-                dbg("«Джарвис» отклонён: длительность слова $duration с")
+                warn("«Джарвис» отклонён: длительность слова ${fmt(duration)} с")
                 return null
             }
-            if (start > MAX_WAKE_START_SEC) {
-                dbg("«Джарвис» отклонён: слово не в начале фразы (старт $start с)")
+            if (start > maxWakeStartNow()) {
+                warn("«Джарвис» отклонён: слово не в начале фразы (старт ${fmt(start)} с)")
                 return null
             }
             val level = segmentRms(pcm, start, end)
-            if (level < MIN_WAKE_RMS) {
-                dbg("«Джарвис» отклонён: слишком тихо (громкость ${level.toInt()}, нужно $MIN_WAKE_RMS)")
+            val needRms = minWakeRmsNow()
+            if (level < needRms) {
+                warn("«Джарвис» отклонён: слишком тихо (громкость ${level.toInt()}, нужно ${needRms.toInt()}). Подними чувствительность")
                 return null
             }
-            dbg("«Джарвис» принят: уверенность $conf, громкость ${level.toInt()}, старт $start с")
+            fileLog("«Джарвис» принят: уверенность ${fmt(conf)}, громкость ${level.toInt()}, старт ${fmt(start)} с")
+            JarvisUiState.live(JarvisUiState.Kind.OK, "«Джарвис» услышан (уверенность ${fmt(conf)})")
 
             return WakeHit(
                 commandFrom = ((end + 0.05) * SAMPLE_RATE_INT).toInt(),
@@ -784,6 +913,8 @@ class JarvisListeningService : Service() {
             state = State.WAKE
             googleActive = true
             micPaused = true
+            JarvisUiState.commandListening = true
+            JarvisUiState.serviceStatus = "Слушаю команду…"
             mainHandler.post {
                 if (!running) return@post
                 JarvisCore.speakQuick(ack)
@@ -796,6 +927,7 @@ class JarvisListeningService : Service() {
         deafUntil = now + ACK_DEAF_MS
         awaitDeadline = now + ACK_DEAF_MS + AWAIT_MS
         state = State.AWAIT
+        JarvisUiState.serviceStatus = "Жду команду…"
         mainHandler.post {
             if (running) JarvisCore.speakQuick(ack)
         }
@@ -832,11 +964,15 @@ class JarvisListeningService : Service() {
         val now = System.currentTimeMillis()
         deafUntil = now + 500L
         micPaused = false
+        JarvisUiState.commandListening = false
+        JarvisUiState.serviceStatus = "Слушаю: жду слово «Джарвис»"
 
         val text = heard?.removePrefix("__INTERRUPTED__")?.trim().orEmpty()
         dbg("Google понял команду: «$text»")
+        if (text.isNotBlank()) JarvisUiState.setRecognized(text, true)
 
         if (heard.isNullOrBlank() || text.isBlank()) {
+            JarvisUiState.log(JarvisUiState.Kind.ERROR, "Ошибка: команда не распознана")
             // Google ничего не услышал: даём ещё несколько секунд сказать команду через Vosk
             awaitDeadline = now + 6000L
             state = State.AWAIT
@@ -848,6 +984,7 @@ class JarvisListeningService : Service() {
 
     private fun dispatch(text: String) {
         deafUntil = System.currentTimeMillis() + AFTER_COMMAND_DEAF_MS
+        JarvisUiState.log(JarvisUiState.Kind.OK, "Команда: " + text.removePrefix("__INTERRUPTED__").trim())
         mainHandler.post {
             if (running) JarvisCore.handleCommand(text)
         }
@@ -867,7 +1004,14 @@ class JarvisListeningService : Service() {
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val notification = NotificationCompat.Builder(this, channelId)
+            .setContentIntent(openApp)
             .setContentTitle("Джарвис в спящем режиме")
             .setContentText("Скажите «Джарвис» для активации")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -882,6 +1026,13 @@ class JarvisListeningService : Service() {
         running = false
         googleActive = false
         micPaused = false
+        JarvisUiState.serviceRunning = false
+        JarvisUiState.micOk = false
+        JarvisUiState.commandListening = false
+        JarvisUiState.micLevelRaw = 0f
+        JarvisUiState.serviceStatus = "Фоновый режим выключен"
+        JarvisUiState.log(JarvisUiState.Kind.INFO, "Сервис остановлен")
+        releaseWakeLock()
         mainHandler.removeCallbacksAndMessages(null)
         try {
             voice?.destroy()
