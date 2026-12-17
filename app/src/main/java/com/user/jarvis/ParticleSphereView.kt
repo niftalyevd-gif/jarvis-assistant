@@ -1,4 +1,3 @@
-
 package com.user.jarvis
 
 import android.animation.ValueAnimator
@@ -20,14 +19,19 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
+/**
+ * Сфера из частиц с кольцами, как на макете. View занимает весь экран (лежит под остальными
+ * элементами), поэтому частицы при «взрыве» летают по всему экрану. Нажатие срабатывает
+ * только на самой сфере.
+ *
+ * Состояния меняют цвет и поведение: IDLE, BACKGROUND (тусклая), LISTENING (яркая),
+ * THINKING (жёлтая, кольцо крутится), SPEAKING (пульсирует), ERROR (красная).
+ */
 class ParticleSphereView @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null
+    context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    enum class Mode {
-        IDLE, BACKGROUND, LISTENING, THINKING, SPEAKING, ERROR
-    }
+    enum class Mode { IDLE, BACKGROUND, LISTENING, THINKING, SPEAKING, ERROR }
 
     private data class Particle(
         val theta: Double,
@@ -37,35 +41,21 @@ class ParticleSphereView @JvmOverloads constructor(
         var explosionSpeed: Float = 0f
     )
 
-    private data class Ring(
-        val radiusX: Float,
-        val radiusY: Float,
-        val tilt: Float,
-        val speed: Float,
-        val direction: Float,
-        val lineWidth: Float,
-        val alpha: Int,
-        val phaseOffset: Float
-    )
-
     private val density = resources.displayMetrics.density
+
+    // Где стоит центр сферы по высоте экрана (0.34 = на треть сверху)
     private val centerYFraction = 0.34f
+
     private val particleCount = 380
     private val particles = ArrayList<Particle>(particleCount)
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-
     private val ringRect = RectF()
 
     private var accent = Color.parseColor("#00E5FF")
@@ -85,65 +75,14 @@ class ParticleSphereView @JvmOverloads constructor(
     private var glowShader: RadialGradient? = null
     private var glowColorUsed = 0
     private var glowSizeUsed = 0f
-    private var glowCenterX = -1f
-    private var glowCenterY = -1f
-
-    private val rings = listOf(
-        Ring(
-            radiusX = 1.95f,
-            radiusY = 0.62f,
-            tilt = -14f,
-            speed = 0.75f,
-            direction = 1f,
-            lineWidth = 1.5f,
-            alpha = 190,
-            phaseOffset = 0f
-        ),
-        Ring(
-            radiusX = 1.75f,
-            radiusY = 0.55f,
-            tilt = 28f,
-            speed = 0.48f,
-            direction = -1f,
-            lineWidth = 1.8f,
-            alpha = 220,
-            phaseOffset = 1.2f
-        ),
-        Ring(
-            radiusX = 1.55f,
-            radiusY = 0.42f,
-            tilt = 8f,
-            speed = 1.05f,
-            direction = -1f,
-            lineWidth = 2.1f,
-            alpha = 235,
-            phaseOffset = 2.4f
-        ),
-        Ring(
-            radiusX = 1.32f,
-            radiusY = 0.34f,
-            tilt = -35f,
-            speed = 0.32f,
-            direction = 1f,
-            lineWidth = 2.4f,
-            alpha = 255,
-            phaseOffset = 3.7f
-        )
-    )
 
     init {
         val goldenAngle = Math.PI * (1.0 + sqrt(5.0))
-
         for (i in 0 until particleCount) {
-            val phi = Math.acos(
-                1.0 - 2.0 * (i + 0.5) / particleCount
-            )
-
+            val phi = Math.acos(1.0 - 2.0 * (i + 0.5) / particleCount)
             val theta = goldenAngle * i
 
-            val angle = Random.nextFloat() *
-                Math.PI.toFloat() * 2f
-
+            val angle = Random.nextFloat() * Math.PI.toFloat() * 2
             val speed = Random.nextFloat() * 3f + 1f
 
             particles.add(
@@ -157,123 +96,65 @@ class ParticleSphereView @JvmOverloads constructor(
             )
         }
 
-        ValueAnimator.ofFloat(
-            0f,
-            (Math.PI * 2).toFloat()
-        ).apply {
-            duration = 9000L
+        ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
+            duration = 9000
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
-
             addUpdateListener {
                 rotationAngle = it.animatedValue as Float
-
                 breathPhase += 0.01f
-
-                ringPhase += if (mode == Mode.THINKING) {
-                    0.045f
-                } else {
-                    0.012f
-                }
+                ringPhase += if (mode == Mode.THINKING) 0.045f else 0.008f
 
                 when (mode) {
-                    Mode.SPEAKING -> {
-                        targetScale =
-                            1.04f + 0.10f *
-                            (0.5f + 0.5f * sin(breathPhase * 14f))
-                    }
-
-                    Mode.BACKGROUND -> {
-                        targetScale = 1f +
-                            (JarvisUiState.micLevelRaw / 2500f)
-                                .coerceIn(0f, 1f) * 0.10f
-                    }
-
-                    Mode.LISTENING -> Unit
-
+                    Mode.SPEAKING ->
+                        targetScale = 1.04f + 0.10f * (0.5f + 0.5f * sin(breathPhase * 14f))
+                    Mode.BACKGROUND ->
+                        targetScale = 1f + (JarvisUiState.micLevelRaw / 2500f).coerceIn(0f, 1f) * 0.10f
+                    Mode.LISTENING -> Unit // управляется через pulse()
                     else -> targetScale = 1f
                 }
 
-                currentScale +=
-                    (targetScale - currentScale) * 0.15f
-
-                explosionProgress +=
-                    (targetExplosionProgress - explosionProgress) * 0.1f
-
-                currentColor = ColorUtils.blendARGB(
-                    currentColor,
-                    targetColor,
-                    0.08f
-                )
-
+                currentScale += (targetScale - currentScale) * 0.15f
+                explosionProgress += (targetExplosionProgress - explosionProgress) * 0.1f
+                currentColor = ColorUtils.blendARGB(currentColor, targetColor, 0.08f)
                 invalidate()
             }
-
             start()
         }
     }
 
-    // Повышаем насыщенность и яркость, сохраняя исходный оттенок темы.
-    private fun vividColor(color: Int): Int {
-        val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(color, hsl)
-
-        hsl[1] = (hsl[1] * 1.35f + 0.10f)
-            .coerceIn(0f, 1f)
-
-        hsl[2] = hsl[2].coerceIn(0.52f, 0.68f)
-
-        return ColorUtils.HSLToColor(hsl)
-    }
-
     private fun colorFor(m: Mode): Int = when (m) {
-        Mode.IDLE,
-        Mode.SPEAKING,
-        Mode.LISTENING,
-        Mode.BACKGROUND -> vividColor(accent)
-
-        Mode.THINKING -> vividColor(
-            Color.parseColor("#FFB300")
-        )
-
-        Mode.ERROR -> vividColor(
-            Color.parseColor("#FF5252")
-        )
+        Mode.IDLE, Mode.SPEAKING -> accent
+        Mode.LISTENING -> ColorUtils.blendARGB(accent, Color.WHITE, 0.25f)
+        Mode.BACKGROUND -> ColorUtils.blendARGB(accent, Color.parseColor("#05080F"), 0.45f)
+        Mode.THINKING -> Color.parseColor("#FFB300")
+        Mode.ERROR -> Color.parseColor("#FF5252")
     }
 
     fun setAccent(color: Int) {
         accent = color
         targetColor = colorFor(mode)
-        glowShader = null
-        invalidate()
     }
 
     fun setMode(newMode: Mode) {
         if (newMode == mode) return
-
         mode = newMode
         targetColor = colorFor(newMode)
-        glowShader = null
-        invalidate()
     }
 
     fun pulse(level: Float) {
         if (mode != Mode.LISTENING) return
-
         val clamped = level.coerceIn(0f, 1f)
         targetScale = 1f + clamped * 0.35f
     }
 
+    // Совместимость со старым кодом
     fun setListening(listening: Boolean) {
-        setMode(
-            if (listening) Mode.LISTENING else Mode.IDLE
-        )
-
-        if (!listening) {
-            targetScale = 1f
-        }
+        setMode(if (listening) Mode.LISTENING else Mode.IDLE)
+        if (!listening) targetScale = 1f
     }
 
+    // Взрыв при открытой клавиатуре
     fun setExploded(exploded: Boolean) {
         targetExplosionProgress = if (exploded) 1.5f else 0f
     }
@@ -282,22 +163,16 @@ class ParticleSphereView @JvmOverloads constructor(
 
     private fun centerY(): Float = height * centerYFraction
 
-    private fun baseRadius(): Float =
-        min(width * 0.27f, 125f * density)
+    private fun baseRadius(): Float = min(width * 0.27f, 125f * density)
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (explosionProgress > 0.25f) return false
-
             val dx = event.x - centerX()
             val dy = event.y - centerY()
             val r = baseRadius() * 1.3f
-
-            if (dx * dx + dy * dy > r * r) {
-                return false
-            }
+            if (dx * dx + dy * dy > r * r) return false
         }
-
         return super.onTouchEvent(event)
     }
 
@@ -308,299 +183,101 @@ class ParticleSphereView @JvmOverloads constructor(
         rx: Float,
         ry: Float,
         tilt: Float,
-        rotationDegrees: Float,
         front: Boolean,
         fade: Float,
-        lineWidth: Float,
+        width: Float,
         alpha: Int
     ) {
         canvas.save()
-
-        canvas.rotate(rotationDegrees, cx, cy)
         canvas.rotate(tilt, cx, cy)
-
-        ringRect.set(
-            cx - rx,
-            cy - ry,
-            cx + rx,
-            cy + ry
-        )
-
+        ringRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
         ringPaint.color = currentColor
 
-        val startAngle = if (front) 0f else 180f
+        // мягкое свечение
+        ringPaint.strokeWidth = width * 3.2f
+        ringPaint.alpha = (alpha * 0.22f * fade).toInt().coerceIn(0, 255)
+        canvas.drawArc(ringRect, if (front) 0f else 180f, 180f, false, ringPaint)
 
-        ringPaint.strokeWidth = lineWidth * 5f
-        ringPaint.alpha = (
-            alpha * 0.28f * fade
-        ).toInt().coerceIn(0, 255)
-
-        canvas.drawArc(
-            ringRect,
-            startAngle,
-            180f,
-            false,
-            ringPaint
-        )
-
-        ringPaint.strokeWidth = lineWidth * 2.4f
-        ringPaint.alpha = (
-            alpha * 0.65f * fade
-        ).toInt().coerceIn(0, 255)
-
-        canvas.drawArc(
-            ringRect,
-            startAngle,
-            180f,
-            false,
-            ringPaint
-        )
-
-        ringPaint.strokeWidth = lineWidth
-        ringPaint.alpha = (
-            alpha * fade
-        ).toInt().coerceIn(0, 255)
-
-        canvas.drawArc(
-            ringRect,
-            startAngle,
-            180f,
-            false,
-            ringPaint
-        )
-
+        // сама линия
+        ringPaint.strokeWidth = width
+        ringPaint.alpha = (alpha * fade).toInt().coerceIn(0, 255)
+        canvas.drawArc(ringRect, if (front) 0f else 180f, 180f, false, ringPaint)
         canvas.restore()
-    }
-
-    private fun drawAllRings(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        baseR: Float,
-        fade: Float,
-        front: Boolean
-    ) {
-        for (ring in rings) {
-            val angleRadians =
-                ringPhase * ring.speed * ring.direction +
-                ring.phaseOffset
-
-            val angleDegrees = Math.toDegrees(
-                angleRadians.toDouble()
-            ).toFloat()
-
-            drawRing(
-                canvas = canvas,
-                cx = cx,
-                cy = cy,
-                rx = baseR * ring.radiusX,
-                ry = baseR * ring.radiusY,
-                tilt = ring.tilt,
-                rotationDegrees = angleDegrees,
-                front = front,
-                fade = fade,
-                lineWidth = ring.lineWidth * density,
-                alpha = ring.alpha
-            )
-        }
-    }
-
-    private fun drawSphereGlow(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        baseR: Float,
-        fade: Float
-    ) {
-        if (fade <= 0.02f) return
-
-        val glowSize = baseR * 2.65f
-
-        if (
-            glowShader == null ||
-            glowColorUsed != currentColor ||
-            glowSizeUsed != glowSize ||
-            glowCenterX != cx ||
-            glowCenterY != cy
-        ) {
-            glowShader = RadialGradient(
-                cx,
-                cy,
-                glowSize,
-                intArrayOf(
-                    ColorUtils.setAlphaComponent(currentColor, 245),
-                    ColorUtils.setAlphaComponent(currentColor, 165),
-                    ColorUtils.setAlphaComponent(currentColor, 65),
-                    ColorUtils.setAlphaComponent(currentColor, 0)
-                ),
-                floatArrayOf(
-                    0f,
-                    0.38f,
-                    0.72f,
-                    1f
-                ),
-                Shader.TileMode.CLAMP
-            )
-
-            glowColorUsed = currentColor
-            glowSizeUsed = glowSize
-            glowCenterX = cx
-            glowCenterY = cy
-        }
-
-        glowPaint.shader = glowShader
-        glowPaint.alpha = (
-            255 * fade
-        ).toInt().coerceIn(0, 255)
-
-        canvas.drawCircle(
-            cx,
-            cy,
-            glowSize,
-            glowPaint
-        )
-    }
-
-    private fun drawParticles(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        radius: Float,
-        fade: Float
-    ) {
-        paint.color = currentColor
-
-        for (p in particles) {
-            val angle = p.theta + rotationAngle
-
-            val x0 = sin(p.phi) * cos(angle)
-            val y0 = cos(p.phi)
-            val z0 = sin(p.phi) * sin(angle)
-
-            val depth = (
-                (z0 + 1.2) / 2.2
-            ).coerceIn(0.0, 1.0).toFloat()
-
-            var screenX = cx + (x0 * radius).toFloat()
-            var screenY = cy + (y0 * radius).toFloat()
-
-            if (explosionProgress > 0f) {
-                screenX +=
-                    p.explosionX *
-                    explosionProgress *
-                    width * 0.45f
-
-                screenY +=
-                    p.explosionY *
-                    explosionProgress *
-                    height * 0.45f
-            }
-
-            val dotRadius =
-                (1.8f + depth * 4.2f) * density
-
-            val baseAlpha = (85 + depth * 170).toInt()
-
-            val alpha = (
-                baseAlpha * fade
-            ).toInt().coerceIn(0, 255)
-
-            if (alpha <= 0) continue
-
-            if (depth > 0.68f) {
-                paint.alpha = (alpha * 0.55f).toInt()
-
-                canvas.drawCircle(
-                    screenX,
-                    screenY,
-                    dotRadius * 3.5f,
-                    paint
-                )
-
-                paint.alpha = (alpha * 0.85f).toInt()
-
-                canvas.drawCircle(
-                    screenX,
-                    screenY,
-                    dotRadius * 1.8f,
-                    paint
-                )
-            }
-
-            paint.alpha = alpha
-
-            canvas.drawCircle(
-                screenX,
-                screenY,
-                dotRadius,
-                paint
-            )
-        }
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-
         if (width == 0 || height == 0) return
 
         val cx = centerX()
         val cy = centerY()
-
-        val fade = (
-            1f - explosionProgress
-        ).coerceIn(0f, 1f)
-
-        val breathe = if (mode == Mode.LISTENING) {
-            1f
-        } else {
-            1f + 0.03f *
-                sin(breathPhase.toDouble()).toFloat()
-        }
-
+        val fade = (1f - explosionProgress).coerceIn(0f, 1f)
+        val breathe = if (mode == Mode.LISTENING) 1f else 1f + 0.03f * sin(breathPhase.toDouble()).toFloat()
         val baseR = baseRadius()
+        val r = baseR * currentScale * breathe * (1f - explosionProgress * 0.5f)
 
-        val r =
-            baseR *
-            currentScale *
-            breathe *
-            (1f - explosionProgress * 0.5f)
-
-        drawSphereGlow(
-            canvas,
-            cx,
-            cy,
-            baseR,
-            fade
-        )
-
+        // Мягкое свечение за сферой (шейдер пересоздаём только при смене цвета)
         if (fade > 0.02f) {
-            drawAllRings(
-                canvas,
-                cx,
-                cy,
-                baseR,
-                fade,
-                false
-            )
+            val glowSize = baseR * 2.1f
+            if (glowShader == null || glowColorUsed != currentColor || glowSizeUsed != glowSize) {
+                glowShader = RadialGradient(
+                    cx, cy, glowSize,
+                    intArrayOf(ColorUtils.setAlphaComponent(currentColor, 70), ColorUtils.setAlphaComponent(currentColor, 0)),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+                glowColorUsed = currentColor
+                glowSizeUsed = glowSize
+            }
+            glowPaint.shader = glowShader
+            glowPaint.alpha = (255 * fade).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, glowSize, glowPaint)
         }
 
-        drawParticles(
-            canvas,
-            cx,
-            cy,
-            r,
-            fade
-        )
+        val tilt1 = -14f + 4f * sin(ringPhase.toDouble()).toFloat()
+        val tilt2 = 8f + 3f * cos(ringPhase.toDouble()).toFloat()
 
+        // Задняя половина колец (за сферой)
         if (fade > 0.02f) {
-            drawAllRings(
-                canvas,
-                cx,
-                cy,
-                baseR,
-                fade,
-                true
-            )
+            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, false, fade, 1.2f * density, 90)
+            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, false, fade, 2.2f * density, 200)
+        }
+
+        // Частицы
+        paint.color = currentColor
+        for (p in particles) {
+            val x0 = sin(p.phi) * cos(p.theta + rotationAngle)
+            val y0 = cos(p.phi)
+            val z0 = sin(p.phi) * sin(p.theta + rotationAngle)
+            val depth = ((z0 + 1.2) / 2.2).coerceIn(0.0, 1.0).toFloat()
+
+            var screenX = cx + (x0 * r).toFloat()
+            var screenY = cy + (y0 * r).toFloat()
+
+            if (explosionProgress > 0f) {
+                screenX += p.explosionX * explosionProgress * width * 0.45f
+                screenY += p.explosionY * explosionProgress * height * 0.45f
+            }
+
+            val dotRadius = (1.3f + depth * 3.4f) * density
+            val baseAlpha = (70 + depth * 185).toInt()
+            val alpha = (baseAlpha * (1f - explosionProgress)).toInt().coerceIn(0, 255)
+
+            if (alpha > 0) {
+                // ближние точки светятся ореолом
+                if (depth > 0.72f) {
+                    paint.alpha = (alpha * 0.22f).toInt()
+                    canvas.drawCircle(screenX, screenY, dotRadius * 2.3f, paint)
+                }
+                paint.alpha = alpha
+                canvas.drawCircle(screenX, screenY, dotRadius, paint)
+            }
+        }
+
+        // Передняя половина колец (перед сферой)
+        if (fade > 0.02f) {
+            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, true, fade, 1.2f * density, 90)
+            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, true, fade, 2.2f * density, 235)
         }
     }
 }
