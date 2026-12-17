@@ -1,4 +1,3 @@
-
 package com.user.jarvis
 
 import android.content.Context
@@ -11,6 +10,10 @@ object CrashLogger {
 
     private lateinit var logFile: File
 
+    // Файл не растёт бесконечно: после 200 КБ оставляем только последние 80 КБ
+    private const val MAX_BYTES = 200_000L
+    private const val KEEP_CHARS = 80_000
+
     fun init(context: Context) {
         logFile = File(
             context.filesDir,
@@ -22,6 +25,11 @@ object CrashLogger {
     fun log(message: String, error: Throwable? = null) {
         try {
             if (!::logFile.isInitialized) return
+
+            if (logFile.exists() && logFile.length() > MAX_BYTES) {
+                val old = logFile.readText()
+                logFile.writeText(old.takeLast(KEEP_CHARS))
+            }
 
             val time = SimpleDateFormat(
                 "dd.MM.yyyy HH:mm:ss",
