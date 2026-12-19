@@ -148,8 +148,19 @@ class ParticleSphereView @JvmOverloads constructor(
     private fun vivid(color: Int, lightness: Float): Int {
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(color, hsl)
+        var h = hsl[0]
+        var l = lightness      // светлота: ~0.5 = глубокий чистый цвет
+        if (h in 90f..170f) {
+            // зелёный в HSL кажется самым светлым, поэтому делаем его тёмным и чистым
+            h = 135f
+            l -= 0.15f
+        } else if (h in 245f..295f) {
+            // фиолетовый чуть темнее
+            l -= 0.09f
+        }
+        hsl[0] = h
         hsl[1] = 1f            // насыщенность 100%
-        hsl[2] = lightness     // светлота: ~0.5 = глубокий чистый цвет
+        hsl[2] = l.coerceIn(0.2f, 0.8f)
         return ColorUtils.HSLToColor(hsl)
     }
 
