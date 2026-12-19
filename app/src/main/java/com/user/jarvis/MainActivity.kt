@@ -458,6 +458,7 @@ class MainActivity : AppCompatActivity() {
                         if (isKeyboardVisible) {
                             sphere?.setExploded(true)
                             chatScrollView?.visibility = View.VISIBLE
+                            chatContainer?.requestLayout()
                             hintText?.visibility = View.GONE
                             micContainer?.visibility = View.GONE
                             micSmallButton?.visibility = View.VISIBLE
@@ -770,25 +771,50 @@ class MainActivity : AppCompatActivity() {
     ) {
         val container = chatContainer ?: return
 
+        // Максимальная ширина пузыря считается от экрана, а не от контейнера:
+        // контейнер в момент добавления может быть ещё не измерен (ширина 0),
+        // из-за этого раньше текст ломался по 2 буквы.
+        val screenW = resources.displayMetrics.widthPixels
+        val bubbleMaxW = (screenW * 0.78f).toInt()
+        val bubbleMinW = dp(96)
+
+        // Строка на всю ширину чата, внутри неё пузырь прижат влево или вправо
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, dp(6), 0, dp(6))
+            }
+        }
+
         val bubble = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(11), dp(16), dp(8))
             background = bubbleBackground(isUser)
-
+            minimumWidth = bubbleMinW
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = if (isUser) Gravity.END else Gravity.START
-                setMargins(0, dp(6), 0, dp(6))
-            }
+            )
         }
 
         val tv = TextView(this).apply {
             text = message
             setTextColor(if (isUser) Color.WHITE else Color.parseColor("#E8FFFF"))
             textSize = 16f
-            maxWidth = (resources.displayMetrics.widthPixels * 0.74f).toInt()
+            maxWidth = bubbleMaxW - dp(32)
+            minWidth = bubbleMinW - dp(32)
+            setSingleLine(false)
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+            setHorizontallyScrolling(false)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         val timeText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
@@ -810,7 +836,9 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        container.addView(bubble)
+        row.addView(bubble)
+        container.addView(row)
+        container.requestLayout()
 
         chatScrollView?.post {
             chatScrollView?.fullScroll(View.FOCUS_DOWN)
