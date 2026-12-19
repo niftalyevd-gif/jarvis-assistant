@@ -1,5 +1,6 @@
 package com.user.jarvis
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -98,6 +99,34 @@ class JarvisListeningService : Service() {
     private val googleTimeout = Runnable { finishGoogle(null) }
 
     companion object {
+        /** true, если сервис остановил сам пользователь (кнопка, «Джарвис, выключись»). Тогда не перезапускаем. */
+        @Volatile
+        var stoppedByUser = false
+
+        private const val RESTART_DELAY_MS = 2500L
+
+        /** Планирует перезапуск сервиса, если его остановила система, а не пользователь. */
+        fun scheduleRestart(context: Context, reason: String) {
+            if (stoppedByUser) return
+            try {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val pi = PendingIntent.getForegroundService(
+                    context,
+                    77,
+                    Intent(context, JarvisListeningService::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                am.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    System.currentTimeMillis() + RESTART_DELAY_MS,
+                    pi
+                )
+                JarvisUiState.log(JarvisUiState.Kind.INFO, "Перезапуск через 2 сек ($reason)")
+            } catch (e: Throwable) {
+                CrashLogger.log("НЕ УДАЛОСЬ ЗАПЛАНИРОВАТЬ ПЕРЕЗАПУСК СЕРВИСА", e)
+            }
+        }
+
         private const val MODEL_NAME = "vosk-model-small-ru-0.22"
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/$MODEL_NAME.zip"
 
@@ -216,6 +245,7 @@ class JarvisListeningService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        stoppedByUser = false
         CrashLogger.init(applicationContext)
         JarvisUiState.init(applicationContext)
 
@@ -994,6 +1024,12 @@ class JarvisListeningService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
+    /** Пользователь смахнул приложение из списка последних: сервис должен жить дальше. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        scheduleRestart(applicationContext, "приложение смахнули")
+        super.onTaskRemoved(rootIntent)
+    }
+
     private fun startForegroundWithNotification() {
         val channelId = "jarvis_listening"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1031,7 +1067,11 @@ class JarvisListeningService : Service() {
         JarvisUiState.commandListening = false
         JarvisUiState.micLevelRaw = 0f
         JarvisUiState.serviceStatus = "Фоновый режим выключен"
-        JarvisUiState.log(JarvisUiState.Kind.INFO, "Сервис остановлен")
+        JarvisUiState.log(
+            JarvisUiState.Kind.INFO,
+            if (stoppedByUser) "Сервис остановлен (пользователем)" else "Сервис остановлен (системой или сбоем)"
+        )
+        scheduleRestart(applicationContext, "служба остановлена не пользователем")
         releaseWakeLock()
         mainHandler.removeCallbacksAndMessages(null)
         try {
