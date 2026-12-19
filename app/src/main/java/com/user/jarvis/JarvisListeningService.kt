@@ -828,8 +828,23 @@ class JarvisListeningService : Service() {
      * Возвращает номер отсчёта, с которого начинается команда, или null, если это не обращение.
      */
     private fun detectWake(pcm: ShortArray): WakeHit? {
-        val rec = wakeRec ?: return null
-        rec.reset()
+        // Каждую фразу разбираем НОВЫМ распознавателем: после reset() Vosk продолжал считать время
+        // с момента запуска (старт 13410 с), и «Джарвис» отклонялся как «не в начале фразы».
+        val m = model ?: return null
+        val rec = try {
+            try {
+                wakeRec?.close()
+            } catch (_: Throwable) {
+            }
+            Recognizer(m, SAMPLE_RATE_F, JSONArray(WAKE_WORDS + "[unk]").toString())
+                .also {
+                    it.setWords(true)
+                    wakeRec = it
+                }
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА ПЕРЕСОЗДАНИЯ РАСПОЗНАВАТЕЛЯ СЛОВА АКТИВАЦИИ", e)
+            return null
+        }
         feed(rec, pcm, 0)
         val json = rec.finalResult
 
@@ -840,6 +855,10 @@ class JarvisListeningService : Service() {
         }
         if (arr == null) return null
 
+        // Страховка: если время всё же пришло «от запуска», приводим его к началу фразы
+        val firstStart = arr.optJSONObject(0)?.optDouble("start", 0.0) ?: 0.0
+        val timeBase = if (firstStart > 60.0) firstStart else 0.0
+
         // Слово активации должно стоять в самом начале (допускаем один мусорный отрезок перед ним)
         for (i in 0 until minOf(arr.length(), 2)) {
             val item = arr.optJSONObject(i) ?: continue
@@ -848,8 +867,8 @@ class JarvisListeningService : Service() {
             if (word !in WAKE_WORDS) return null
 
             val conf = item.optDouble("conf", 0.0)
-            val start = item.optDouble("start", 0.0)
-            val end = item.optDouble("end", 0.0)
+            val start = item.optDouble("start", 0.0) - timeBase
+            val end = item.optDouble("end", 0.0) - timeBase
             val duration = end - start
             val needConf = minConfNow()
             if (conf < needConf) {
