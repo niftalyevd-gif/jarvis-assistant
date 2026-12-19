@@ -136,6 +136,61 @@ class AppLauncher(private val context: Context) {
         return false
     }
 
+    private fun isInstalled(pkg: String): Boolean =
+        try {
+            packageManager.getLaunchIntentForPackage(pkg) != null
+        } catch (_: Exception) {
+            false
+        }
+
+    /** Какое установленное приложение имел в виду пользователь (нужно для «закрой ватсап»). */
+    fun resolvePackage(spokenName: String): String? {
+        val words = spokenName.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val cleanQuery = words.filter { it !in fillerWords }.joinToString(" ").trim()
+        if (cleanQuery.isBlank()) return null
+
+        if (cleanQuery.contains('.') && !cleanQuery.contains(' ')) {
+            return if (isInstalled(cleanQuery)) cleanQuery else null
+        }
+
+        val qKey = key(cleanQuery)
+        if (qKey.isEmpty()) return null
+
+        if (qKey == settingsKey || levenshtein(qKey, settingsKey) <= 2) return "com.android.settings"
+
+        var bestAlias: List<String>? = null
+        var bestAliasDist = Int.MAX_VALUE
+        for ((aliasKey, pkgs) in aliasKeys) {
+            val d = levenshtein(qKey, aliasKey)
+            val allowed = if (aliasKey.length >= 5) 1 else 0
+            if (d <= allowed && d < bestAliasDist) {
+                bestAliasDist = d
+                bestAlias = pkgs
+            }
+        }
+        bestAlias?.firstOrNull { isInstalled(it) }?.let { return it }
+
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val activities = try {
+            packageManager.queryIntentActivities(mainIntent, 0)
+        } catch (e: Exception) {
+            CrashLogger.log("ОШИБКА СПИСКА ПРИЛОЖЕНИЙ", e)
+            emptyList()
+        }
+        var bestPkg: String? = null
+        var bestScore = Int.MAX_VALUE
+        for (ri in activities) {
+            val lKey = key(ri.loadLabel(packageManager).toString())
+            if (lKey.isEmpty()) continue
+            val s = score(qKey, lKey)
+            if (s < bestScore) {
+                bestScore = s
+                bestPkg = ri.activityInfo.packageName
+            }
+        }
+        return if (bestPkg != null && bestScore <= 6) bestPkg else null
+    }
+
     private fun launch(pkg: String): Boolean {
         val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
