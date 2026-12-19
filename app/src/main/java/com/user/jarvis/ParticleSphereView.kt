@@ -116,7 +116,7 @@ class ParticleSphereView @JvmOverloads constructor(
 
                 currentScale += (targetScale - currentScale) * 0.15f
                 explosionProgress += (targetExplosionProgress - explosionProgress) * 0.1f
-                currentColor = ColorUtils.blendARGB(currentColor, targetColor, 0.08f)
+                currentColor = ColorUtils.blendARGB(currentColor, targetColor, 0.15f)
                 invalidate()
             }
             start()
@@ -124,11 +124,21 @@ class ParticleSphereView @JvmOverloads constructor(
     }
 
     private fun colorFor(m: Mode): Int = when (m) {
-        Mode.IDLE, Mode.SPEAKING -> accent
-        Mode.LISTENING -> ColorUtils.blendARGB(accent, Color.WHITE, 0.25f)
-        Mode.BACKGROUND -> ColorUtils.blendARGB(accent, Color.parseColor("#05080F"), 0.45f)
-        Mode.THINKING -> Color.parseColor("#FFB300")
-        Mode.ERROR -> Color.parseColor("#FF5252")
+        Mode.IDLE -> vivid(accent, 0.12f)
+        Mode.SPEAKING -> vivid(accent, 0.22f)
+        Mode.LISTENING -> vivid(accent, 0.38f)
+        Mode.BACKGROUND -> vivid(accent, 0.05f)
+        Mode.THINKING -> Color.parseColor("#FFC107")
+        Mode.ERROR -> Color.parseColor("#FF3D3D")
+    }
+
+    /** Делает цвет насыщенным и ярким: максимум насыщенности и яркости, плюс капля белого. */
+    private fun vivid(color: Int, whiteMix: Float): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        hsv[1] = (hsv[1] * 1.1f).coerceIn(0.75f, 1f)
+        hsv[2] = 1f
+        return ColorUtils.blendARGB(Color.HSVToColor(hsv), Color.WHITE, whiteMix)
     }
 
     fun setAccent(color: Int) {
@@ -195,7 +205,7 @@ class ParticleSphereView @JvmOverloads constructor(
 
         // мягкое свечение
         ringPaint.strokeWidth = width * 3.2f
-        ringPaint.alpha = (alpha * 0.22f * fade).toInt().coerceIn(0, 255)
+        ringPaint.alpha = (alpha * 0.40f * fade).toInt().coerceIn(0, 255)
         canvas.drawArc(ringRect, if (front) 0f else 180f, 180f, false, ringPaint)
 
         // сама линия
@@ -218,12 +228,16 @@ class ParticleSphereView @JvmOverloads constructor(
 
         // Мягкое свечение за сферой (шейдер пересоздаём только при смене цвета)
         if (fade > 0.02f) {
-            val glowSize = baseR * 2.1f
+            val glowSize = baseR * 2.4f
             if (glowShader == null || glowColorUsed != currentColor || glowSizeUsed != glowSize) {
                 glowShader = RadialGradient(
                     cx, cy, glowSize,
-                    intArrayOf(ColorUtils.setAlphaComponent(currentColor, 70), ColorUtils.setAlphaComponent(currentColor, 0)),
-                    null,
+                    intArrayOf(
+                        ColorUtils.setAlphaComponent(currentColor, 190),
+                        ColorUtils.setAlphaComponent(currentColor, 70),
+                        ColorUtils.setAlphaComponent(currentColor, 0)
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 glowColorUsed = currentColor
@@ -239,8 +253,8 @@ class ParticleSphereView @JvmOverloads constructor(
 
         // Задняя половина колец (за сферой)
         if (fade > 0.02f) {
-            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, false, fade, 1.2f * density, 90)
-            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, false, fade, 2.2f * density, 200)
+            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, false, fade, 1.6f * density, 170)
+            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, false, fade, 2.8f * density, 255)
         }
 
         // Частицы
@@ -259,25 +273,32 @@ class ParticleSphereView @JvmOverloads constructor(
                 screenY += p.explosionY * explosionProgress * height * 0.45f
             }
 
-            val dotRadius = (1.3f + depth * 3.4f) * density
-            val baseAlpha = (70 + depth * 185).toInt()
+            val dotRadius = (1.6f + depth * 3.8f) * density
+            val baseAlpha = (150 + depth * 105).toInt()
             val alpha = (baseAlpha * (1f - explosionProgress)).toInt().coerceIn(0, 255)
 
             if (alpha > 0) {
                 // ближние точки светятся ореолом
-                if (depth > 0.72f) {
-                    paint.alpha = (alpha * 0.22f).toInt()
-                    canvas.drawCircle(screenX, screenY, dotRadius * 2.3f, paint)
+                if (depth > 0.45f) {
+                    paint.alpha = (alpha * 0.40f).toInt()
+                    canvas.drawCircle(screenX, screenY, dotRadius * 2.6f, paint)
                 }
                 paint.alpha = alpha
                 canvas.drawCircle(screenX, screenY, dotRadius, paint)
+                // белая сердцевина у ближних точек
+                if (depth > 0.7f) {
+                    paint.color = Color.WHITE
+                    paint.alpha = (alpha * 0.55f).toInt()
+                    canvas.drawCircle(screenX, screenY, dotRadius * 0.45f, paint)
+                    paint.color = currentColor
+                }
             }
         }
 
         // Передняя половина колец (перед сферой)
         if (fade > 0.02f) {
-            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, true, fade, 1.2f * density, 90)
-            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, true, fade, 2.2f * density, 235)
+            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, true, fade, 1.6f * density, 170)
+            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, true, fade, 2.8f * density, 255)
         }
     }
 }
