@@ -37,6 +37,7 @@ object BackgroundMode {
         val intent = Intent(activity, JarvisListeningService::class.java)
 
         if (!enable) {
+            JarvisListeningService.stoppedByUser = true
             activity.stopService(intent)
             return false
         }
@@ -73,6 +74,7 @@ object BackgroundMode {
     /** Запуск без запросов. Не падает, если система запретила старт из фона. */
     fun startQuietly(context: Context): Boolean {
         return try {
+            JarvisListeningService.stoppedByUser = false
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, JarvisListeningService::class.java)
