@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RadialGradient
-import android.graphics.RectF
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -20,12 +19,12 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Сфера из частиц с кольцами, как на макете. View занимает весь экран (лежит под остальными
- * элементами), поэтому частицы при «взрыве» летают по всему экрану. Нажатие срабатывает
- * только на самой сфере.
+ * Сфера из чётких частиц и двух колец, которые медленно кружат вокруг неё.
+ * View занимает весь экран (лежит под остальными элементами), поэтому частицы при «взрыве»
+ * летают по всему экрану. Нажатие срабатывает только на самой сфере.
  *
- * Состояния меняют цвет и поведение: IDLE, BACKGROUND (тусклая), LISTENING (яркая),
- * THINKING (жёлтая, кольцо крутится), SPEAKING (пульсирует), ERROR (красная).
+ * Режимы: IDLE, BACKGROUND, LISTENING (самая яркая), THINKING (жёлтая, кольца быстрее),
+ * SPEAKING (пульсирует), ERROR (красная).
  */
 class ParticleSphereView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
@@ -41,33 +40,54 @@ class ParticleSphereView @JvmOverloads constructor(
         var explosionSpeed: Float = 0f
     )
 
+    private class RingSpec(
+        val k: Float,        // радиус кольца относительно радиуса сферы
+        val tiltX: Float,    // наклон кольца
+        val tiltZ: Float,
+        val speed: Float,    // скорость кружения (знак = направление)
+        val widthDp: Float,
+        val phase: Float
+    ) {
+        val xs = FloatArray(RING_SEGMENTS + 1)
+        val ys = FloatArray(RING_SEGMENTS + 1)
+        val zs = FloatArray(RING_SEGMENTS + 1)
+    }
+
     private val density = resources.displayMetrics.density
 
     // Где стоит центр сферы по высоте экрана (0.34 = на треть сверху)
     private val centerYFraction = 0.34f
 
-    private val particleCount = 380
+    private val particleCount = 300
     private val particles = ArrayList<Particle>(particleCount)
+
+    private val rings = arrayOf(
+        RingSpec(k = 1.55f, tiltX = 0.45f, tiltZ = -0.25f, speed = 1.0f, widthDp = 2.4f, phase = 0f),
+        RingSpec(k = 1.95f, tiltX = -0.35f, tiltZ = 0.30f, speed = -0.7f, widthDp = 1.5f, phase = 1.7f)
+    )
+
+    // Лёгкий наклон взгляда сверху, чтобы кольца читались как эллипсы
+    private val viewTilt = 0.38f
+    private val cosVT = cos(viewTilt.toDouble()).toFloat()
+    private val sinVT = sin(viewTilt.toDouble()).toFloat()
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    private val ringRect = RectF()
 
     private var accent = Color.parseColor("#00E5FF")
     private var mode = Mode.IDLE
-    private var currentColor = accent
-    private var targetColor = accent
+    private var currentColor = vivid(accent, 0.10f)
+    private var targetColor = currentColor
 
     private var rotationAngle = 0f
     private var currentScale = 1f
     private var targetScale = 1f
     private var breathPhase = 0f
-    private var ringPhase = 0f
+    private var ringAngle = 0f
 
     private var explosionProgress = 0f
     private var targetExplosionProgress = 0f
@@ -103,7 +123,8 @@ class ParticleSphereView @JvmOverloads constructor(
             addUpdateListener {
                 rotationAngle = it.animatedValue as Float
                 breathPhase += 0.01f
-                ringPhase += if (mode == Mode.THINKING) 0.045f else 0.008f
+                // кольца кружат медленно, при «думает» быстрее
+                ringAngle += if (mode == Mode.THINKING) 0.012f else 0.0027f
 
                 when (mode) {
                     Mode.SPEAKING ->
@@ -123,22 +144,22 @@ class ParticleSphereView @JvmOverloads constructor(
         }
     }
 
-    private fun colorFor(m: Mode): Int = when (m) {
-        Mode.IDLE -> vivid(accent, 0.12f)
-        Mode.SPEAKING -> vivid(accent, 0.22f)
-        Mode.LISTENING -> vivid(accent, 0.38f)
-        Mode.BACKGROUND -> vivid(accent, 0.05f)
-        Mode.THINKING -> Color.parseColor("#FFC107")
-        Mode.ERROR -> Color.parseColor("#FF3D3D")
-    }
-
-    /** Делает цвет насыщенным и ярким: максимум насыщенности и яркости, плюс капля белого. */
+    /** Насыщенный яркий цвет: максимум яркости, насыщенность не ниже 75%, капля белого. */
     private fun vivid(color: Int, whiteMix: Float): Int {
         val hsv = FloatArray(3)
         Color.colorToHSV(color, hsv)
         hsv[1] = (hsv[1] * 1.1f).coerceIn(0.75f, 1f)
         hsv[2] = 1f
         return ColorUtils.blendARGB(Color.HSVToColor(hsv), Color.WHITE, whiteMix)
+    }
+
+    private fun colorFor(m: Mode): Int = when (m) {
+        Mode.IDLE -> vivid(accent, 0.10f)
+        Mode.SPEAKING -> vivid(accent, 0.18f)
+        Mode.LISTENING -> vivid(accent, 0.30f)
+        Mode.BACKGROUND -> vivid(accent, 0.04f)
+        Mode.THINKING -> Color.parseColor("#FFC107")
+        Mode.ERROR -> Color.parseColor("#FF3D3D")
     }
 
     fun setAccent(color: Int) {
@@ -186,33 +207,78 @@ class ParticleSphereView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    private fun drawRing(
+    /** Считает точки кольца в 3D: наклон, кружение вокруг вертикальной оси, взгляд сверху. */
+    private fun computeRing(r: RingSpec, radius: Float) {
+        val ct = cos(r.tiltX.toDouble()).toFloat()
+        val st = sin(r.tiltX.toDouble()).toFloat()
+        val cz = cos(r.tiltZ.toDouble()).toFloat()
+        val sz = sin(r.tiltZ.toDouble()).toFloat()
+        val ang = ringAngle * r.speed + r.phase
+        val ca = cos(ang.toDouble()).toFloat()
+        val sa = sin(ang.toDouble()).toFloat()
+        val rr = r.k * radius
+
+        for (i in 0..RING_SEGMENTS) {
+            val a = i.toFloat() / RING_SEGMENTS * (Math.PI * 2).toFloat()
+            var x = cos(a.toDouble()).toFloat() * rr
+            var y = 0f
+            var z = sin(a.toDouble()).toFloat() * rr
+
+            // наклон вокруг X
+            val y1 = y * ct - z * st
+            val z1 = y * st + z * ct
+            y = y1; z = z1
+            // наклон вокруг Z
+            val x2 = x * cz - y * sz
+            val y2 = x * sz + y * cz
+            x = x2; y = y2
+            // кружение вокруг Y
+            val x3 = x * ca + z * sa
+            val z3 = -x * sa + z * ca
+            x = x3; z = z3
+            // взгляд сверху
+            val yv = y * cosVT - z * sinVT
+            val zv = y * sinVT + z * cosVT
+
+            r.xs[i] = x
+            r.ys[i] = yv
+            r.zs[i] = zv
+        }
+    }
+
+    private fun drawRingHalf(
         canvas: Canvas,
+        r: RingSpec,
         cx: Float,
         cy: Float,
-        rx: Float,
-        ry: Float,
-        tilt: Float,
+        radius: Float,
         front: Boolean,
-        fade: Float,
-        width: Float,
-        alpha: Int
+        fade: Float
     ) {
-        canvas.save()
-        canvas.rotate(tilt, cx, cy)
-        ringRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
-        ringPaint.color = currentColor
+        val w = r.widthDp * density
+        for (i in 0 until RING_SEGMENTS) {
+            val zMid = (r.zs[i] + r.zs[i + 1]) / 2f
+            if ((zMid >= 0f) != front) continue
 
-        // мягкое свечение
-        ringPaint.strokeWidth = width * 3.2f
-        ringPaint.alpha = (alpha * 0.40f * fade).toInt().coerceIn(0, 255)
-        canvas.drawArc(ringRect, if (front) 0f else 180f, 180f, false, ringPaint)
+            val d = ((zMid / radius + 1.2f) / 2.4f).coerceIn(0f, 1f)
+            val al = (0.25f + d * 0.75f) * fade
 
-        // сама линия
-        ringPaint.strokeWidth = width
-        ringPaint.alpha = (alpha * fade).toInt().coerceIn(0, 255)
-        canvas.drawArc(ringRect, if (front) 0f else 180f, 180f, false, ringPaint)
-        canvas.restore()
+            val x1 = cx + r.xs[i]
+            val y1 = cy + r.ys[i]
+            val x2 = cx + r.xs[i + 1]
+            val y2 = cy + r.ys[i + 1]
+
+            // мягкое свечение
+            ringPaint.color = currentColor
+            ringPaint.strokeWidth = w * 3f
+            ringPaint.alpha = (255 * al * 0.20f).toInt().coerceIn(0, 255)
+            canvas.drawLine(x1, y1, x2, y2, ringPaint)
+
+            // сама линия
+            ringPaint.strokeWidth = w
+            ringPaint.alpha = (255 * al).toInt().coerceIn(0, 255)
+            canvas.drawLine(x1, y1, x2, y2, ringPaint)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -226,15 +292,15 @@ class ParticleSphereView @JvmOverloads constructor(
         val baseR = baseRadius()
         val r = baseR * currentScale * breathe * (1f - explosionProgress * 0.5f)
 
-        // Мягкое свечение за сферой (шейдер пересоздаём только при смене цвета)
+        // Лёгкая дымка за сферой (шейдер пересоздаём только при смене цвета)
         if (fade > 0.02f) {
-            val glowSize = baseR * 2.4f
+            val glowSize = baseR * 2.3f
             if (glowShader == null || glowColorUsed != currentColor || glowSizeUsed != glowSize) {
                 glowShader = RadialGradient(
                     cx, cy, glowSize,
                     intArrayOf(
-                        ColorUtils.setAlphaComponent(currentColor, 190),
                         ColorUtils.setAlphaComponent(currentColor, 70),
+                        ColorUtils.setAlphaComponent(currentColor, 24),
                         ColorUtils.setAlphaComponent(currentColor, 0)
                     ),
                     floatArrayOf(0f, 0.55f, 1f),
@@ -248,57 +314,60 @@ class ParticleSphereView @JvmOverloads constructor(
             canvas.drawCircle(cx, cy, glowSize, glowPaint)
         }
 
-        val tilt1 = -14f + 4f * sin(ringPhase.toDouble()).toFloat()
-        val tilt2 = 8f + 3f * cos(ringPhase.toDouble()).toFloat()
-
-        // Задняя половина колец (за сферой)
         if (fade > 0.02f) {
-            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, false, fade, 1.6f * density, 170)
-            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, false, fade, 2.8f * density, 255)
+            for (ring in rings) computeRing(ring, r)
+            // Задние половины колец (за сферой)
+            for (ring in rings) drawRingHalf(canvas, ring, cx, cy, r, false, fade)
         }
 
         // Частицы
-        paint.color = currentColor
         for (p in particles) {
             val x0 = sin(p.phi) * cos(p.theta + rotationAngle)
             val y0 = cos(p.phi)
             val z0 = sin(p.phi) * sin(p.theta + rotationAngle)
-            val depth = ((z0 + 1.2) / 2.2).coerceIn(0.0, 1.0).toFloat()
+
+            // тот же наклон взгляда, что и у колец
+            val yv = y0 * cosVT - z0 * sinVT
+            val zv = y0 * sinVT + z0 * cosVT
+            val depth = ((zv + 1.2) / 2.4).coerceIn(0.0, 1.0).toFloat()
 
             var screenX = cx + (x0 * r).toFloat()
-            var screenY = cy + (y0 * r).toFloat()
+            var screenY = cy + (yv * r).toFloat()
 
             if (explosionProgress > 0f) {
                 screenX += p.explosionX * explosionProgress * width * 0.45f
                 screenY += p.explosionY * explosionProgress * height * 0.45f
             }
 
-            val dotRadius = (1.6f + depth * 3.8f) * density
-            val baseAlpha = (150 + depth * 105).toInt()
+            val dotRadius = (0.9f + depth * 2.5f) * density
+            val baseAlpha = 255f * (0.18f + depth * 0.82f)
             val alpha = (baseAlpha * (1f - explosionProgress)).toInt().coerceIn(0, 255)
 
             if (alpha > 0) {
-                // ближние точки светятся ореолом
-                if (depth > 0.45f) {
-                    paint.alpha = (alpha * 0.40f).toInt()
-                    canvas.drawCircle(screenX, screenY, dotRadius * 2.6f, paint)
+                paint.color = currentColor
+                // у ближних точек небольшой ореол
+                if (depth > 0.78f) {
+                    paint.alpha = (alpha * 0.16f).toInt()
+                    canvas.drawCircle(screenX, screenY, dotRadius * 1.9f, paint)
                 }
                 paint.alpha = alpha
                 canvas.drawCircle(screenX, screenY, dotRadius, paint)
-                // белая сердцевина у ближних точек
-                if (depth > 0.7f) {
+                // светлая сердцевина у самых ближних
+                if (depth > 0.88f) {
                     paint.color = Color.WHITE
-                    paint.alpha = (alpha * 0.55f).toInt()
-                    canvas.drawCircle(screenX, screenY, dotRadius * 0.45f, paint)
-                    paint.color = currentColor
+                    paint.alpha = (alpha * 0.5f).toInt()
+                    canvas.drawCircle(screenX, screenY, dotRadius * 0.4f, paint)
                 }
             }
         }
 
-        // Передняя половина колец (перед сферой)
+        // Передние половины колец (перед сферой)
         if (fade > 0.02f) {
-            drawRing(canvas, cx, cy, baseR * 1.95f, baseR * 0.62f, tilt2, true, fade, 1.6f * density, 170)
-            drawRing(canvas, cx, cy, baseR * 1.55f, baseR * 0.42f, tilt1, true, fade, 2.8f * density, 255)
+            for (ring in rings) drawRingHalf(canvas, ring, cx, cy, r, true, fade)
         }
+    }
+
+    companion object {
+        private const val RING_SEGMENTS = 140
     }
 }
