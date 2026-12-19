@@ -2,6 +2,8 @@ package com.user.jarvis
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -59,6 +61,35 @@ class JarvisAccessibilityService : AccessibilityService() {
             instance?.begin(task)
         }
 
+        /** Пакет приложения, которое сейчас на экране (или null). */
+        fun foregroundPackage(): String? {
+            return try {
+                instance?.rootInActiveWindow?.packageName?.toString()
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        /** Закрывает приложение по-настоящему: «Информация о приложении» → «Остановить» → подтверждение. */
+        fun startCloseApp(pkg: String, label: String, onDone: (Boolean, String) -> Unit) {
+            val svc = instance
+            if (svc == null) {
+                onDone(false, "")
+                return
+            }
+            svc.beginClose(CloseTask(pkg, label, false), onDone)
+        }
+
+        /** Закрывает все приложения кнопкой «Очистить всё» в списке последних. */
+        fun startCloseAll(onDone: (Boolean) -> Unit) {
+            val svc = instance
+            if (svc == null) {
+                onDone(false)
+                return
+            }
+            svc.beginClose(CloseTask(null, "все приложения", true)) { ok, _ -> onDone(ok) }
+        }
+
         private val messengerPackages = setOf(
             "com.whatsapp", "com.whatsapp.w4b",
             "org.telegram.messenger", "org.telegram.messenger.web",
@@ -110,6 +141,157 @@ class JarvisAccessibilityService : AccessibilityService() {
         instance = null
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    // ---------- Закрытие приложений ----------
+
+    private class CloseTask(val pkg: String?, val label: String, val all: Boolean) {
+        val deadline: Long = System.currentTimeMillis() + if (all) 9000L else 15000L
+        var clickedStop: Boolean = false
+        var clickedAt: Long = 0L
+        var recentsOpened: Boolean = false
+    }
+
+    private var closeTask: CloseTask? = null
+    private var closeCallback: ((Boolean, String) -> Unit)? = null
+
+    private val closePoller = object : Runnable {
+        override fun run() {
+            val t = closeTask ?: return
+            if (System.currentTimeMillis() > t.deadline) {
+                finishClose(false, "")
+                return
+            }
+            try {
+                if (t.all) stepCloseAll(t) else stepCloseOne(t)
+            } catch (e: Throwable) {
+                CrashLogger.log("ОШИБКА ЗАКРЫТИЯ ПРИЛОЖЕНИЯ", e)
+            }
+            if (closeTask != null) {
+                handler.postDelayed(this, 500L)
+            }
+        }
+    }
+
+    private fun beginClose(t: CloseTask, onDone: (Boolean, String) -> Unit) {
+        handler.post {
+            closeTask = t
+            closeCallback = onDone
+            handler.removeCallbacks(closePoller)
+            if (!t.all) {
+                try {
+                    val i = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${t.pkg}")
+                    )
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(i)
+                } catch (e: Throwable) {
+                    CrashLogger.log("ОШИБКА ОТКРЫТИЯ СВЕДЕНИЙ О ПРИЛОЖЕНИИ", e)
+                    finishClose(false, "")
+                    return@post
+                }
+            }
+            handler.postDelayed(closePoller, 1000L)
+        }
+    }
+
+    private fun finishClose(success: Boolean, note: String) {
+        closeTask = null
+        handler.removeCallbacks(closePoller)
+        // Возвращаем главный экран, чтобы не остаться в настройках
+        handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 600L)
+        val cb = closeCallback
+        closeCallback = null
+        cb?.invoke(success, note)
+    }
+
+    private fun labelOf(n: AccessibilityNodeInfo): String {
+        val raw = n.text?.toString() ?: n.contentDescription?.toString() ?: ""
+        return raw.lowercase().trim().trimEnd('?', '…', '.', '!').trim()
+    }
+
+    // Включена ли кнопка (у текста кнопки включённость берём у ближайшего нажимаемого родителя)
+    private fun buttonEnabled(node: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur.isClickable) return cur.isEnabled
+            cur = cur.parent
+            depth++
+        }
+        return node.isEnabled
+    }
+
+    private val stopLabels = setOf(
+        "остановить", "принудительно остановить", "force stop", "завершить",
+        "принудительная остановка", "force close"
+    )
+
+    private val confirmLabels = setOf(
+        "ок", "ok", "да", "остановить", "принудительно остановить", "force stop", "завершить"
+    )
+
+    private fun stepCloseOne(t: CloseTask) {
+        val root = rootInActiveWindow ?: return
+        val all = ArrayList<AccessibilityNodeInfo>()
+        collect(root, all)
+        val now = System.currentTimeMillis()
+
+        if (!t.clickedStop) {
+            val btn = all.firstOrNull { it.isVisibleToUser && labelOf(it) in stopLabels } ?: return
+            if (!buttonEnabled(btn)) {
+                // Кнопка неактивна: приложение уже не работает
+                finishClose(true, "(уже было закрыто)")
+                return
+            }
+            if (click(btn)) {
+                t.clickedStop = true
+                t.clickedAt = now
+            }
+            return
+        }
+
+        if (now - t.clickedAt < 400L) return
+
+        val confirm = all.firstOrNull { it.isVisibleToUser && labelOf(it) in confirmLabels }
+        if (confirm != null) {
+            if (click(confirm)) finishClose(true, "")
+            return
+        }
+
+        // Окна подтверждения нет: возможно, приложение остановилось сразу
+        val btn = all.firstOrNull { labelOf(it) in stopLabels }
+        if (btn != null && !buttonEnabled(btn)) {
+            finishClose(true, "")
+        } else if (now - t.clickedAt > 3000L) {
+            t.clickedStop = false
+        }
+    }
+
+    private fun isClearAllLabel(n: AccessibilityNodeInfo): Boolean {
+        val raw = (n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")
+        val l = raw.lowercase().trim()
+        if (l.isEmpty()) return false
+        return l.contains("очистить все") || l.contains("очистить всё") ||
+            l.contains("закрыть все") || l.contains("закрыть всё") ||
+            l.contains("clear all") || l.contains("close all") || l == "очистить"
+    }
+
+    private fun stepCloseAll(t: CloseTask) {
+        val now = System.currentTimeMillis()
+        if (!t.recentsOpened) {
+            performGlobalAction(GLOBAL_ACTION_RECENTS)
+            t.recentsOpened = true
+            t.clickedAt = now
+            return
+        }
+        if (now - t.clickedAt < 900L) return
+        val root = rootInActiveWindow ?: return
+        val all = ArrayList<AccessibilityNodeInfo>()
+        collect(root, all)
+        val btn = all.firstOrNull { isClearAllLabel(it) } ?: return
+        if (click(btn)) finishClose(true, "")
     }
 
     private fun begin(newTask: MessageTask) {
