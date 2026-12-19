@@ -44,6 +44,12 @@ object PhoneActions {
         val messageReply = MessageActions.tryHandle(context, text)
         if (messageReply != null) return messageReply
 
+        // Заряд, время, дата, громкость, яркость, «Не беспокоить»
+        PhoneControls.tryHandle(context, lower, rude)?.let { return it }
+
+        // Настоящее закрытие приложений («закрой ватсап»)
+        if (AppCloser.isCloseCommand(lower)) return AppCloser.handle(context, lower, rude)
+
         if (lower.contains("фонар")) return handleFlashlight(context, lower, rude)
         if (isWifiCommand(lower)) return handleWifi(context, rude)
         if (isBluetoothCommand(lower)) return handleBluetooth(context, rude)
