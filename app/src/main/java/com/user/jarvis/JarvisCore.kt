@@ -209,6 +209,7 @@ object JarvisCore {
                 val ctx = appContextRef
                 if (lower.contains("джарвис") || lower.contains("выключись")) {
                     replyAndSpeak("Отключаюсь, сэр.")
+                    JarvisListeningService.stoppedByUser = true
                     ctx?.stopService(Intent(ctx, JarvisListeningService::class.java))
                 } else {
                     val homeIntent = Intent(Intent.ACTION_MAIN).apply {
