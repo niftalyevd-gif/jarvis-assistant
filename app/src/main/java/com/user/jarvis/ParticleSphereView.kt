@@ -62,8 +62,8 @@ class ParticleSphereView @JvmOverloads constructor(
     private val particles = ArrayList<Particle>(particleCount)
 
     private val rings = arrayOf(
-        RingSpec(k = 1.55f, tiltX = 0.45f, tiltZ = -0.25f, speed = 1.0f, widthDp = 2.4f, phase = 0f),
-        RingSpec(k = 1.95f, tiltX = -0.35f, tiltZ = 0.30f, speed = -0.7f, widthDp = 1.5f, phase = 1.7f)
+        RingSpec(k = 1.38f, tiltX = 0.45f, tiltZ = -0.25f, speed = 1.0f, widthDp = 2.4f, phase = 0f),
+        RingSpec(k = 1.68f, tiltX = -0.35f, tiltZ = 0.30f, speed = -0.7f, widthDp = 1.5f, phase = 1.7f)
     )
 
     // Лёгкий наклон взгляда сверху, чтобы кольца читались как эллипсы
@@ -80,7 +80,7 @@ class ParticleSphereView @JvmOverloads constructor(
 
     private var accent = Color.parseColor("#00E5FF")
     private var mode = Mode.IDLE
-    private var currentColor = vivid(accent, 0.10f)
+    private var currentColor = vivid(accent, 0.54f)
     private var targetColor = currentColor
 
     private var rotationAngle = 0f
@@ -145,19 +145,19 @@ class ParticleSphereView @JvmOverloads constructor(
     }
 
     /** Насыщенный яркий цвет: максимум яркости, насыщенность не ниже 75%, капля белого. */
-    private fun vivid(color: Int, whiteMix: Float): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        hsv[1] = (hsv[1] * 1.1f).coerceIn(0.75f, 1f)
-        hsv[2] = 1f
-        return ColorUtils.blendARGB(Color.HSVToColor(hsv), Color.WHITE, whiteMix)
+    private fun vivid(color: Int, lightness: Float): Int {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(color, hsl)
+        hsl[1] = 1f            // насыщенность 100%
+        hsl[2] = lightness     // светлота: ~0.5 = глубокий чистый цвет
+        return ColorUtils.HSLToColor(hsl)
     }
 
     private fun colorFor(m: Mode): Int = when (m) {
-        Mode.IDLE -> vivid(accent, 0.10f)
-        Mode.SPEAKING -> vivid(accent, 0.18f)
-        Mode.LISTENING -> vivid(accent, 0.30f)
-        Mode.BACKGROUND -> vivid(accent, 0.04f)
+        Mode.IDLE -> vivid(accent, 0.54f)
+        Mode.SPEAKING -> vivid(accent, 0.58f)
+        Mode.LISTENING -> vivid(accent, 0.62f)
+        Mode.BACKGROUND -> vivid(accent, 0.50f)
         Mode.THINKING -> Color.parseColor("#FFC107")
         Mode.ERROR -> Color.parseColor("#FF3D3D")
     }
@@ -347,8 +347,8 @@ class ParticleSphereView @JvmOverloads constructor(
                 paint.color = currentColor
                 // у ближних точек небольшой ореол
                 if (depth > 0.78f) {
-                    paint.alpha = (alpha * 0.16f).toInt()
-                    canvas.drawCircle(screenX, screenY, dotRadius * 1.9f, paint)
+                    paint.alpha = (alpha * 0.10f).toInt()
+                    canvas.drawCircle(screenX, screenY, dotRadius * 1.7f, paint)
                 }
                 paint.alpha = alpha
                 canvas.drawCircle(screenX, screenY, dotRadius, paint)
