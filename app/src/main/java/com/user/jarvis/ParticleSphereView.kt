@@ -92,6 +92,20 @@ class ParticleSphereView @JvmOverloads constructor(
     private var explosionProgress = 0f
     private var targetExplosionProgress = 0f
 
+    // Вспышка результата команды: зелёная с галочкой или красная с крестиком
+    private var flashStart = 0L
+    private var flashOk = true
+    private val flashDuration = 1100L
+    private var drawColor = currentColor
+
+    /** Показывает итог команды: true — галочка, false — крестик. */
+    fun flash(ok: Boolean) {
+        flashStart = System.currentTimeMillis()
+        flashOk = ok
+        currentScale += 0.16f
+        invalidate()
+    }
+
     private var glowShader: RadialGradient? = null
     private var glowColorUsed = 0
     private var glowSizeUsed = 0f
@@ -280,7 +294,7 @@ class ParticleSphereView @JvmOverloads constructor(
             val y2 = cy + r.ys[i + 1]
 
             // мягкое свечение
-            ringPaint.color = currentColor
+            ringPaint.color = drawColor
             ringPaint.strokeWidth = w * 3f
             ringPaint.alpha = (255 * al * 0.20f).toInt().coerceIn(0, 255)
             canvas.drawLine(x1, y1, x2, y2, ringPaint)
@@ -296,6 +310,16 @@ class ParticleSphereView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (width == 0 || height == 0) return
 
+        // Цвет с учётом вспышки результата
+        val flashT = (System.currentTimeMillis() - flashStart).toFloat() / flashDuration
+        val flashAlpha = if (flashT in 0f..1f) 1f - flashT else 0f
+        drawColor = if (flashAlpha > 0f) {
+            val fc = if (flashOk) Color.parseColor("#00E676") else Color.parseColor("#FF3D3D")
+            ColorUtils.blendARGB(currentColor, fc, 0.85f * flashAlpha)
+        } else {
+            currentColor
+        }
+
         val cx = centerX()
         val cy = centerY()
         val fade = (1f - explosionProgress).coerceIn(0f, 1f)
@@ -306,18 +330,18 @@ class ParticleSphereView @JvmOverloads constructor(
         // Лёгкая дымка за сферой (шейдер пересоздаём только при смене цвета)
         if (fade > 0.02f) {
             val glowSize = baseR * 2.3f
-            if (glowShader == null || glowColorUsed != currentColor || glowSizeUsed != glowSize) {
+            if (glowShader == null || glowColorUsed != drawColor || glowSizeUsed != glowSize) {
                 glowShader = RadialGradient(
                     cx, cy, glowSize,
                     intArrayOf(
-                        ColorUtils.setAlphaComponent(currentColor, 70),
-                        ColorUtils.setAlphaComponent(currentColor, 24),
-                        ColorUtils.setAlphaComponent(currentColor, 0)
+                        ColorUtils.setAlphaComponent(drawColor, 70),
+                        ColorUtils.setAlphaComponent(drawColor, 24),
+                        ColorUtils.setAlphaComponent(drawColor, 0)
                     ),
                     floatArrayOf(0f, 0.55f, 1f),
                     Shader.TileMode.CLAMP
                 )
-                glowColorUsed = currentColor
+                glowColorUsed = drawColor
                 glowSizeUsed = glowSize
             }
             glowPaint.shader = glowShader
@@ -355,7 +379,7 @@ class ParticleSphereView @JvmOverloads constructor(
             val alpha = (baseAlpha * (1f - explosionProgress)).toInt().coerceIn(0, 255)
 
             if (alpha > 0) {
-                paint.color = currentColor
+                paint.color = drawColor
                 // у ближних точек небольшой ореол
                 if (depth > 0.78f) {
                     paint.alpha = (alpha * 0.10f).toInt()
@@ -375,6 +399,21 @@ class ParticleSphereView @JvmOverloads constructor(
         // Передние половины колец (перед сферой)
         if (fade > 0.02f) {
             for (ring in rings) drawRingHalf(canvas, ring, cx, cy, r, true, fade)
+        }
+
+        // Значок результата: галочка или крестик, плавно гаснет
+        if (flashAlpha > 0f && fade > 0.5f) {
+            ringPaint.color = Color.WHITE
+            ringPaint.alpha = (255 * min(1f, flashAlpha * 1.6f)).toInt()
+            ringPaint.strokeWidth = 6f * density
+            val q = r * 0.42f
+            if (flashOk) {
+                canvas.drawLine(cx - q * 0.7f, cy + q * 0.05f, cx - q * 0.15f, cy + q * 0.6f, ringPaint)
+                canvas.drawLine(cx - q * 0.15f, cy + q * 0.6f, cx + q * 0.8f, cy - q * 0.55f, ringPaint)
+            } else {
+                canvas.drawLine(cx - q * 0.55f, cy - q * 0.55f, cx + q * 0.55f, cy + q * 0.55f, ringPaint)
+                canvas.drawLine(cx + q * 0.55f, cy - q * 0.55f, cx - q * 0.55f, cy + q * 0.55f, ringPaint)
+            }
         }
     }
 
