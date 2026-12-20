@@ -51,7 +51,7 @@ object AppCloser {
         }
 
         val pm = context.packageManager
-        val pkg: String? = if (tokens.isEmpty()) {
+        val pkg: String = if (tokens.isEmpty()) {
             val fg = JarvisAccessibilityService.foregroundPackage()
             val home = try {
                 pm.resolveActivity(
