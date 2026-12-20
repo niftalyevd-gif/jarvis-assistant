@@ -74,7 +74,7 @@ object AppCloser {
             found
         }
 
-        if (pkg!!== context.packageName) {
+        if (pkg!! == context.packageName) {
             return "Себя закрывать не буду, сэр. Скажите «Джарвис, выключись», если нужно меня отключить."
         }
 
@@ -84,7 +84,7 @@ object AppCloser {
             pkg!! 
         }
 
-        JarvisAccessibilityService.startCloseApp(pkg, label) { ok, note ->
+        JarvisAccessibilityService.startCloseApp(pkg!!, label) { ok, note ->
             JarvisUiState.log(
                 JarvisUiState.Kind.INFO,
                 if (ok) "Приложение закрыто: $label $note".trim() else "Не удалось закрыть: $label"
