@@ -74,14 +74,14 @@ object AppCloser {
             found
         }
 
-        if (pkg == context.packageName) {
+        if (pkg!!== context.packageName) {
             return "Себя закрывать не буду, сэр. Скажите «Джарвис, выключись», если нужно меня отключить."
         }
 
         val label = try {
-            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg!!, 0)).toString()
         } catch (_: Exception) {
-            pkg
+            pkg!! 
         }
 
         JarvisAccessibilityService.startCloseApp(pkg, label) { ok, note ->
