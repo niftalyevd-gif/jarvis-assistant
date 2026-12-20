@@ -44,6 +44,14 @@ object PhoneActions {
         val messageReply = MessageActions.tryHandle(context, text)
         if (messageReply != null) return messageReply
 
+        // Сценарии, режим за рулём, музыка, поиск по телефону, перевод, скриншот
+        Scenes.tryHandle(context, lower, rude)?.let { return it }
+        DrivingMode.tryHandle(context, lower, rude)?.let { return it }
+        MusicControl.tryHandle(context, lower, rude)?.let { return it }
+        PhoneSearch.tryHandle(context, lower, rude)?.let { return it }
+        Translator.tryHandle(context, lower, rude)?.let { return it }
+        ScreenActions.tryHandle(context, lower, rude)?.let { return it }
+
         // Заряд, время, дата, громкость, яркость, «Не беспокоить»
         PhoneControls.tryHandle(context, lower, rude)?.let { return it }
 
