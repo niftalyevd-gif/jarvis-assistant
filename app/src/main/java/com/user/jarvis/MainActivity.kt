@@ -76,6 +76,17 @@ class MainActivity : AppCompatActivity() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
 
+    // Живая подсказка под сферой («Слушаю…», «Распознал: …», «Готово ✓»)
+    private var hintLockUntil = 0L
+
+    private fun showLiveHint(text: String, holdMs: Long = 3500L) {
+        hintText?.text = text
+        hintLockUntil = System.currentTimeMillis() + holdMs
+        uiHandler.postDelayed({
+            if (System.currentTimeMillis() >= hintLockUntil) syncBackgroundButtonState()
+        }, holdMs + 80L)
+    }
+
     // Раз в четверть секунды обновляем состояние сферы (слушает, думает, говорит, спит)
     private val ticker = object : Runnable {
         override fun run() {
@@ -191,6 +202,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            JarvisCore.onCommandResult = { ok ->
+                runOnUiThread {
+                    sphere?.flash(ok)
+                    showLiveHint(if (ok) "Готово ✓" else "Не вышло ✕", 2500L)
+                }
+            }
+
             JarvisCore.onChatReply = { reply ->
                 runOnUiThread {
                     // пока Джарвис отвечает, сфера «говорит»
@@ -223,6 +241,8 @@ class MainActivity : AppCompatActivity() {
 
                         statusText?.text =
                             "Не расслышал, нажмите на сферу"
+                        sphere?.flash(false)
+                        showLiveHint("Не расслышал ✕", 2500L)
                         JarvisUiState.log(
                             JarvisUiState.Kind.ERROR,
                             "Ошибка: команда не распознана"
@@ -253,6 +273,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             setupKeyboardListener()
+            handleWidgetIntent(intent)
 
             findViewById<View>(R.id.attachPhotoButton)?.setOnClickListener {
                 pickPhotoForChat.launch("image/*")
@@ -423,6 +444,7 @@ class MainActivity : AppCompatActivity() {
         JarvisCore.stopSpeaking()
 
         statusText?.text = "Слушаю..."
+        showLiveHint("Слушаю…", 20000L)
         isListening = true
         voice?.startListening()
     }
@@ -515,6 +537,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncBackgroundButtonState() {
         backgroundModeOn = BackgroundMode.isRunning(this)
+        if (System.currentTimeMillis() < hintLockUntil) return
 
         hintText?.text = if (backgroundModeOn) {
             "Скажи: Джарвис, открой ватсап"
@@ -612,6 +635,7 @@ class MainActivity : AppCompatActivity() {
                 JarvisUiState.Kind.OK,
                 "Команда: $displayText"
             )
+            showLiveHint("Распознал: «${displayText.take(40)}»", 3000L)
 
             val lower = displayText.lowercase()
             val photoToEdit = attachedPhotoUri
@@ -838,6 +862,14 @@ class MainActivity : AppCompatActivity() {
 
         row.addView(bubble)
         container.addView(row)
+        row.alpha = 0f
+        row.translationY = dp(14).toFloat()
+        row.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
         container.requestLayout()
 
         chatScrollView?.post {
@@ -883,6 +915,21 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         uiHandler.removeCallbacks(ticker)
         voice?.destroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetIntent(intent)
+    }
+
+    /** Нажатие на виджет: открываем Джарвиса и сразу слушаем. */
+    private fun handleWidgetIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("jarvis_listen", false) != true) return
+        intent.removeExtra("jarvis_listen")
+        uiHandler.postDelayed({
+            if (!isListening) toggleVoiceInput()
+        }, 600L)
     }
 
     /**
