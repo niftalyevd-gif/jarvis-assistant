@@ -45,13 +45,14 @@ object AppCloser {
         // Все приложения
         if (tokens.any { it in allWords }) {
             JarvisAccessibilityService.startCloseAll { ok ->
+                JarvisCore.reportResult(ok)
                 if (!ok) JarvisCore.speakQuick("Не нашёл кнопку очистки в списке приложений, сэр.")
             }
             return if (rude) "Чищу всё." else "Закрываю все приложения, сэр."
         }
 
         val pm = context.packageManager
-        val pkg: String = if (tokens.isEmpty()) {
+        val pkg: String? = if (tokens.isEmpty()) {
             val fg = JarvisAccessibilityService.foregroundPackage()
             val home = try {
                 pm.resolveActivity(
@@ -88,6 +89,7 @@ object AppCloser {
                 JarvisUiState.Kind.INFO,
                 if (ok) "Приложение закрыто: $label $note".trim() else "Не удалось закрыть: $label"
             )
+            JarvisCore.reportResult(ok)
             if (!ok) JarvisCore.speakQuick("Не получилось закрыть $label, сэр.")
         }
         return if (rude) "Убиваю $label." else "Закрываю $label, сэр."
