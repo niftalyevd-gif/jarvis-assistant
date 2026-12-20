@@ -263,6 +263,7 @@ class JarvisListeningService : Service() {
         JarvisUiState.micOk = false
         JarvisUiState.serviceStatus = "Загружаю модель распознавания…"
         JarvisUiState.log(JarvisUiState.Kind.INFO, "Сервис голосового помощника запущен")
+        JarvisWidget.refresh(applicationContext)
 
         JarvisCore.init(applicationContext)
 
@@ -1091,6 +1092,7 @@ class JarvisListeningService : Service() {
             if (stoppedByUser) "Сервис остановлен (пользователем)" else "Сервис остановлен (системой или сбоем)"
         )
         scheduleRestart(applicationContext, "служба остановлена не пользователем")
+        JarvisWidget.refresh(applicationContext)
         releaseWakeLock()
         mainHandler.removeCallbacksAndMessages(null)
         try {
