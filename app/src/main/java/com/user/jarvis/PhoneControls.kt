@@ -139,6 +139,46 @@ object PhoneControls {
         return if (rude) "Сегодня $day, $num $mon." else "Сегодня $day, $num $mon, сэр."
     }
 
+    // ---------- Помощники для сценариев (возвращают false, если не хватает разрешения) ----------
+
+    fun setVolumePercent(context: Context, pct: Int): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(max * pct / 100f).coerceIn(0, max), 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun setBrightnessPercent(context: Context, pct: Int): Boolean {
+        return try {
+            if (!Settings.System.canWrite(context)) return false
+            val resolver = context.contentResolver
+            Settings.System.putInt(
+                resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, Math.round(255 * pct / 100f).coerceIn(1, 255))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun setDnd(context: Context, on: Boolean): Boolean {
+        return try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (!nm.isNotificationPolicyAccessGranted) return false
+            nm.setInterruptionFilter(
+                if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
+            )
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     // ---------- Громкость ----------
 
     private fun isVolume(l: String): Boolean {
