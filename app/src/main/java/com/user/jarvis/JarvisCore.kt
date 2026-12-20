@@ -147,6 +147,36 @@ object JarvisCore {
         tts?.speak(text)
     }
 
+    /** Есть ли у Джарвиса голос (то есть он запущен и может говорить). */
+    fun hasVoice(): Boolean = tts != null
+
+    /** Сказать вслух, не добавляя в чат. */
+    fun speakOnly(text: String) {
+        tts?.speak(text)
+    }
+
+    /** Показать сообщение в чате, не озвучивая. */
+    fun postChat(text: String) {
+        mainHandler.post { onChatReply?.invoke(text) }
+    }
+
+    /** Подписка интерфейса на итог команды: true = выполнена, false = не вышло. */
+    var onCommandResult: ((Boolean) -> Unit)? = null
+
+    fun reportResult(ok: Boolean) {
+        mainHandler.post { onCommandResult?.invoke(ok) }
+    }
+
+    private fun looksFailed(reply: String): Boolean {
+        val l = reply.lowercase()
+        return l.startsWith("не получилось") || l.startsWith("не нашёл") || l.startsWith("не нашел") ||
+            l.contains("не удалось") || l.startsWith("разрешите") || l.startsWith("включите") ||
+            l.startsWith("чтобы ") || l.startsWith("нет у тебя") || l.startsWith("для перевода") ||
+            l.startsWith("для поиска") || l.startsWith("не понял") || l.startsWith("время не понял") ||
+            l.startsWith("кому ") || l.startsWith("на какой") || l.startsWith("сейчас нечего") ||
+            l.startsWith("нечего закрывать") || l.startsWith("себя закрывать")
+    }
+
     fun stopSpeaking() {
         tts?.stop()
     }
@@ -164,6 +194,14 @@ object JarvisCore {
             return
         }
 
+        // 1.5. Напоминания по времени («напомни через десять минут…») идут раньше памяти
+        val remindReply = appContextRef?.let { Reminders.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (remindReply != null) {
+            reportResult(!looksFailed(remindReply))
+            replyAndSpeak(combineInterrupt(interrupted, remindReply))
+            return
+        }
+
         // 2. Долговременная память
         val memoryReply = MemoryManager.tryHandle(trimmed)
         if (memoryReply != null) {
@@ -173,6 +211,7 @@ object JarvisCore {
 
         val phoneReply = appContextRef?.let { PhoneActions.tryHandle(it, trimmed) }
         if (phoneReply != null) {
+            reportResult(!looksFailed(phoneReply))
             replyAndSpeak(phoneReply)
             return
         }
@@ -202,6 +241,7 @@ object JarvisCore {
                 } else {
                     if (Personality.rudeModeEnabled) "Нет у тебя на телефоне никакого $appName, проверь глаза." else "Не нашёл приложение $appName, сэр."
                 }
+                reportResult(opened)
                 replyAndSpeak(msg)
             }
 
