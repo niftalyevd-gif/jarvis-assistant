@@ -3,6 +3,7 @@ package com.user.jarvis
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.os.Bundle
 import android.os.Handler
@@ -59,6 +60,25 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         fun startTask(task: MessageTask) {
             instance?.begin(task)
+        }
+
+        /** Делает скриншот системной кнопкой (Android 9+). */
+        fun takeScreenshot(): Boolean {
+            if (Build.VERSION.SDK_INT < 28) return false
+            return try {
+                instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) ?: false
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        /** Открывает шторку быстрых настроек (там кнопка записи экрана). */
+        fun openQuickSettings(): Boolean {
+            return try {
+                instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS) ?: false
+            } catch (_: Throwable) {
+                false
+            }
         }
 
         /** Пакет приложения, которое сейчас на экране (или null). */
