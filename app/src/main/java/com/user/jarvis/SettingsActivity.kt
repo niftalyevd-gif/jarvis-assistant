@@ -151,6 +151,9 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         // ---- Переходы ----
+        findViewById<View>(R.id.rowCommands).setOnClickListener {
+            startActivity(Intent(this, CommandsActivity::class.java))
+        }
         findViewById<View>(R.id.rowHearing).setOnClickListener {
             startActivity(Intent(this, HearingActivity::class.java))
         }
