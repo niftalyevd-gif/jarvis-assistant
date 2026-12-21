@@ -3,9 +3,6 @@ package com.user.jarvis
 import android.content.Context
 import android.graphics.Color
 
-/**
- * Смена темы и акцентного цвета голосом.
- */
 object ThemeVoice {
 
     private val colorMap = mapOf(
