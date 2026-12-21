@@ -78,7 +78,7 @@ object JarvisCore {
         }
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
 
-        updateStatus("Джарвис готов")
+        updateStatus("Атлас готов")
 
         if (ModelFileManager.modelReady(appContext)) {
             startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
@@ -134,7 +134,7 @@ object JarvisCore {
             try {
                 updateStatus("Загружаю таск (может занять время)...")
                 manager.initAsync()
-                updateStatus("Джарвис готов")
+                updateStatus("Атлас готов")
             } finally {
                 isLoadingModel = false
             }
@@ -147,20 +147,16 @@ object JarvisCore {
         tts?.speak(text)
     }
 
-    /** Есть ли у Джарвиса голос (то есть он запущен и может говорить). */
     fun hasVoice(): Boolean = tts != null
 
-    /** Сказать вслух, не добавляя в чат. */
     fun speakOnly(text: String) {
         tts?.speak(text)
     }
 
-    /** Показать сообщение в чате, не озвучивая. */
     fun postChat(text: String) {
         mainHandler.post { onChatReply?.invoke(text) }
     }
 
-    /** Подписка интерфейса на итог команды: true = выполнена, false = не вышло. */
     var onCommandResult: ((Boolean) -> Unit)? = null
 
     fun reportResult(ok: Boolean) {
@@ -187,18 +183,89 @@ object JarvisCore {
         val lower = trimmed.lowercase()
         updateStatus(trimmed)
 
-        // 1. Калькулятор (локально, без нейросети)
+        // 1. Калькулятор
         val mathReply = ArithmeticEngine.tryCalculate(trimmed)
         if (mathReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, mathReply))
             return
         }
 
-        // 1.5. Напоминания по времени («напомни через десять минут…») идут раньше памяти
+        // 1.1 Случайное число / монетка / кубик
+        val randomReply = RandomTools.tryHandle(lower, Personality.rudeModeEnabled)
+        if (randomReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, randomReply))
+            return
+        }
+
+        // 1.2 Секундомер и таймеры
+        val timerReply = appContextRef?.let { TimerManager.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (timerReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, timerReply))
+            return
+        }
+
+        // 1.3 Режим «не слушай»
+        val quietReply = appContextRef?.let { QuietMode.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (quietReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, quietReply))
+            return
+        }
+
+        // 1.4 Утренняя сводка
+        if (MorningBrief.tryHandle(lower)) {
+            val ctx = appContextRef
+            if (ctx != null) {
+                updateStatus("Готовлю сводку...")
+                scope.launch {
+                    val brief = MorningBrief.build(ctx, Personality.rudeModeEnabled)
+                    replyAndSpeak(combineInterrupt(interrupted, brief))
+                }
+            } else {
+                replyAndSpeak("Не могу собрать сводку.")
+            }
+            return
+        }
+
+        // 1.5 Напоминания
         val remindReply = appContextRef?.let { Reminders.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (remindReply != null) {
             reportResult(!looksFailed(remindReply))
             replyAndSpeak(combineInterrupt(interrupted, remindReply))
+            return
+        }
+
+        // 1.6 Смена цвета
+        val themeReply = appContextRef?.let { ThemeVoice.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (themeReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, themeReply))
+            return
+        }
+
+        // 1.7 Найди телефон
+        val findReply = appContextRef?.let { FindPhone.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (findReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, findReply))
+            return
+        }
+
+        // 1.8 Системные переключатели
+        val toggleReply = appContextRef?.let { SystemToggles.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (toggleReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, toggleReply))
+            return
+        }
+
+        // 1.9 Камера
+        val cameraReply = appContextRef?.let { CameraActions.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (cameraReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, cameraReply))
+            return
+        }
+
+        // 1.10 Привычки
+        val habitReply = appContextRef?.let { Habits.tryHandle(it, lower, Personality.rudeModeEnabled) }
+        if (habitReply != null) {
+            replyAndSpeak(combineInterrupt(interrupted, habitReply))
             return
         }
 
@@ -215,7 +282,6 @@ object JarvisCore {
             replyAndSpeak(phoneReply)
             return
         }
-
         when {
             lower.contains("статус модели") || lower.contains("состояние модели") -> {
                 val status = llm?.lastError ?: "Модель ещё не создана"
@@ -247,7 +313,7 @@ object JarvisCore {
 
             lower.startsWith("закрой") || lower.startsWith("сверни") || lower.contains("на рабочий стол") || lower.contains("выключись") -> {
                 val ctx = appContextRef
-                if (lower.contains("джарвис") || lower.contains("выключись")) {
+                if (lower.contains("атлас") || lower.contains("выключись")) {
                     replyAndSpeak("Отключаюсь, сэр.")
                     JarvisListeningService.stoppedByUser = true
                     ctx?.stopService(Intent(ctx, JarvisListeningService::class.java))
@@ -317,9 +383,6 @@ object JarvisCore {
 
                         val smallTalk = if (isAiRoast) null else SmallTalk.reply(trimmed, rudeMode)
 
-                        // Обычный разговор: короткие фразы («привет», «спасибо», «как дела») отвечают быстрые
-                        // шаблоны, всё остальное идёт в нейросеть (Gemma). Если она не готова или ответила
-                        // чепухой, срабатывают шаблоны.
                         val explicitLlm = lowerText.startsWith("нейросеть ") || lowerText.startsWith("гемма ")
                         val llmText = if (explicitLlm) {
                             trimmed.replace(Regex("(?i)^(нейросеть|гемма)\\s+"), "").trim()
@@ -361,7 +424,7 @@ object JarvisCore {
     )
 
     private fun normalizeCommand(text: String): String {
-        var t = text.trim().replace(Regex("(?iu)^джарвис[\\s,.:!]*"), "")
+        var t = text.trim().replace(Regex("(?iu)^атлас[\\s,.:!]*"), "")
         val m = Regex("(?iu)^(добавь|запиши|сохрани|создай|занеси|внеси)\\s+(в\\s+мои\\s+заметки|в\\s+заметки|в\\s+заметку|заметку)\\s*(.*)$").find(t)
         if (m != null) {
             t = ("запиши заметку " + m.groupValues[3].trim()).trim()
@@ -377,7 +440,7 @@ object JarvisCore {
 
             if (loc == null) return@withContext "Не могу определить координаты. Включи геолокацию."
 
-            val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=\( {loc.latitude}&longitude= \){loc.longitude}&current_weather=true"
             val request = Request.Builder().url(url).get().build()
             httpClient.newCall(request).execute().use { response ->
                 val body = response.body?.string() ?: return@withContext "Не могу получить погоду."
@@ -432,8 +495,8 @@ object JarvisCore {
     private suspend fun askOnlineAi(query: String): String = withContext(Dispatchers.IO) {
         try {
             val cleanQuery = query.replace(Regex("(?i)(найди в интернете|поищи в интернете|спроси в интернете|ответь через интернет)"), "").trim()
-            val style = if (Personality.rudeModeEnabled) "дерзко, с сарказмом и юмором как живой собеседник" else "вежливо и живо как Джарвис"
-            val prompt = "Ты голосовой помощник Джарвис. Ответь $style, кратко по-русски (1-2 предложения): $cleanQuery"
+            val style = if (Personality.rudeModeEnabled) "дерзко, с сарказмом и юмором как живой собеседник" else "вежливо и живо как Атлас"
+            val prompt = "Ты голосовой помощник Атлас. Ответь $style, кратко по-русски (1-2 предложения): $cleanQuery"
             val encoded = URLEncoder.encode(prompt, "UTF-8")
             val url = "https://text.pollinations.ai/$encoded"
 
