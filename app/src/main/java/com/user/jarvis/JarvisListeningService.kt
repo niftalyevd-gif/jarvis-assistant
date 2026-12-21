@@ -38,10 +38,10 @@ import java.util.zip.ZipInputStream
  * Как это работает:
  * 1. Микрофон читается напрямую (без писка). Пока тишина, распознавание не запускается.
  * 2. Когда ты говоришь, фраза записывается целиком и после паузы обрабатывается.
- * 3. Vosk (узкий словарь) ищет «Джарвис» В НАЧАЛЕ фразы. Если его нет, фраза игнорируется
+ * 3. Vosk (узкий словарь) ищет «Атлас» В НАЧАЛЕ фразы. Если его нет, фраза игнорируется
  *    (телевизор, разговоры, шум).
- * 4. Простая команда в той же фразе («Джарвис, открой ватсап») выполняется сразу (Vosk, полный словарь).
- * 5. Если сказано только «Джарвис» или это команда-сообщение («напиши ...»), Джарвис отвечает
+ * 4. Простая команда в той же фразе («Атлас, открой ватсап») выполняется сразу (Vosk, полный словарь).
+ * 5. Если сказано только «Атлас» или это команда-сообщение («напиши ...»), Атлас отвечает
  *    «Да, сэр?» и команду слушает Google (то же распознавание, что в сфере): имена, приложения
  *    и текст сообщений распознаются намного точнее. Если Google недоступен, команду слушает Vosk.
  */
@@ -81,7 +81,7 @@ class JarvisListeningService : Service() {
     @Volatile
     private var awaitDeadline = 0L
 
-    // Фразы, начатые до этого момента, игнорируем (там эхо голоса самого Джарвиса)
+    // Фразы, начатые до этого момента, игнорируем (там эхо голоса самого Атласа)
     @Volatile
     private var deafUntil = 0L
 
@@ -99,7 +99,7 @@ class JarvisListeningService : Service() {
     private val googleTimeout = Runnable { finishGoogle(null) }
 
     companion object {
-        /** true, если сервис остановил сам пользователь (кнопка, «Джарвис, выключись»). Тогда не перезапускаем. */
+        /** true, если сервис остановил сам пользователь (кнопка, «Атлас, выключись»). Тогда не перезапускаем. */
         @Volatile
         var stoppedByUser = false
 
@@ -141,34 +141,34 @@ class JarvisListeningService : Service() {
         private const val MAX_RMS = 1400.0
         private const val NOISE_FACTOR = 3.0
 
-        // Насколько модель должна быть уверена в слове «Джарвис» (0..1).
+        // Насколько модель должна быть уверена в слове «Атлас» (0..1).
         // Реагирует на лишнее: 0.75-0.8. Не слышит тебя: 0.5.
         private const val MIN_CONF = 0.70
 
-        // Слово «Джарвис» должно прозвучать в самом начале фразы (секунды от начала записи).
+        // Слово «Атлас» должно прозвучать в самом начале фразы (секунды от начала записи).
         // Телевизор и чужие разговоры почти никогда не начинаются именно с него.
         private const val MAX_WAKE_START_SEC = 0.9
 
-        // Громкость самого слова «Джарвис» (обычная речь рядом с телефоном).
+        // Громкость самого слова «Атлас» (обычная речь рядом с телефоном).
         // Реагирует на телевизор: увеличь (800, 1000). Не слышит тебя: уменьши (400).
         private const val MIN_WAKE_RMS = 600.0
 
-        // Если одно слово «Джарвис» без команды, вся фраза должна быть короткой (секунды).
+        // Если одно слово «Атлас» без команды, вся фраза должна быть короткой (секунды).
         // Иначе это чужая речь, где случайно прозвучало похожее слово.
         private const val WAKE_ONLY_MAX_SEC = 2.5
 
-        // Второй проверяющий проход: полная модель тоже должна услышать «Джарвис» в начале фразы.
+        // Второй проверяющий проход: полная модель тоже должна услышать «Атлас» в начале фразы.
         // Это главная защита от ложных срабатываний. false = отключить проверку.
         private const val VERIFY_WITH_FULL_MODEL = true
 
         // Если полная модель ничего не разобрала, слово принимаем только при такой уверенности
         private const val VERIFY_BLANK_MIN_CONF = 0.85
 
-        // Допустимая длина слова «Джарвис» в секундах (отсекает щелчки и длинные слова)
+        // Допустимая длина слова «Атлас» в секундах (отсекает щелчки и длинные слова)
         private const val MIN_WAKE_SEC = 0.25
         private const val MAX_WAKE_SEC = 1.4
 
-        // Если после «Джарвис» больше слов, чем тут, это чужой разговор или телевизор
+        // Если после «Атлас» больше слов, чем тут, это чужой разговор или телевизор
         private const val MAX_COMMAND_WORDS = 14
 
         // Команду после «Да, сэр?» слушает Google (как в сфере). false = всегда Vosk.
@@ -199,13 +199,12 @@ class JarvisListeningService : Service() {
             "атлас", "атлаз", "atlas", "атласа", "атласу", "атласе"
         )
 
-        // Для очистки начала команды: «джарвис», его обрывки, слова-паразиты
-        private val wakeLike = Regex("^(?:дж|ж|ч|дз|д)[аеэи]р[вб][иеы][сзц]$")
-        private val wakeFragments = setOf("вис", "джар", "жар", "чар", "вес", "виз", "джер")
+        // Для очистки начала команды: «атлас», его обрывки, слова-паразиты
+        private val wakeLike = Regex("^а?тл[ао][сзц](?:а|у|е|ом|ы)?$")
+        private val wakeFragments = setOf("атл", "тлас", "атла", "атас")
         private val leadFillers = setOf("эй", "слушай", "ну", "так", "короче")
         private val messageVerb = Regex("^(?:напи[а-я]*|отправ[а-я]*|пошли|скинь|кинь|черкни|шли)$")
     }
-
 
     // ---------- Чувствительность (ползунок в настройках, 0..100, 50 = как раньше) ----------
 
@@ -589,7 +588,7 @@ class JarvisListeningService : Service() {
                     openFails = 0
                     silentChunks = 0
                     JarvisUiState.micOk = true
-                    JarvisUiState.serviceStatus = "Слушаю: жду слово «Джарвис»"
+                    JarvisUiState.serviceStatus = "Слушаю: жду слово «Атлас»"
                 }
 
                 val rec = record ?: continue
@@ -607,7 +606,7 @@ class JarvisListeningService : Service() {
                 val level = rms(chunk)
 
                 // Android 12 отдаёт чистые нули, если микрофон занят другим приложением или звонком.
-                // Раньше это не замечалось, и Джарвис становился глухим до перезапуска.
+                // Раньше это не замечалось, и Атлас становился глухим до перезапуска.
                 var peak = 0
                 for (smp in chunk) {
                     val a = Math.abs(smp.toInt())
@@ -701,16 +700,17 @@ class JarvisListeningService : Service() {
 
     private fun processUtterance(pcm: ShortArray, startedAt: Long) {
         if (!running) return
+        if (QuietMode.isQuiet(applicationContext)) return
         try {
             // Сейчас команду слушает Google
             if (micPaused || googleActive) return
 
-            // Фраза началась, пока Джарвис говорил сам: это эхо
+            // Фраза началась, пока Атлас говорил сам: это эхо
             if (startedAt < deafUntil) return
 
             val now = System.currentTimeMillis()
 
-            // Google был недоступен: ждём команду через Vosk, слово «Джарвис» повторять не нужно
+            // Google был недоступен: ждём команду через Vosk, слово «Атлас» повторять не нужно
             if (state == State.AWAIT && now <= awaitDeadline) {
                 val text = cleanCommand(decodeFull(pcm, 0))
                 dbg("Команда после ожидания (Vosk): «$text»")
@@ -725,49 +725,49 @@ class JarvisListeningService : Service() {
             val eventsBefore = JarvisUiState.eventCounter
             val hit = detectWake(pcm)
             if (hit == null) {
-                // Если detectWake сам не назвал причину, показываем, что это была речь без «Джарвис»
+                // Если detectWake сам не назвал причину, показываем, что это была речь без «Атлас»
                 if (JarvisUiState.eventCounter == eventsBefore) {
                     if (JarvisUiState.diagnosticsOpen) {
                         val heardText = decodeFull(pcm, 0)
                         if (heardText.isBlank()) {
-                            JarvisUiState.live(JarvisUiState.Kind.WAIT, "Речь без «Джарвис» (слова не разобрал)")
+                            JarvisUiState.live(JarvisUiState.Kind.WAIT, "Речь без «Атлас» (слова не разобрал)")
                         } else {
-                            JarvisUiState.live(JarvisUiState.Kind.WAIT, "Услышал: «$heardText» (нет «Джарвис» в начале)")
+                            JarvisUiState.live(JarvisUiState.Kind.WAIT, "Услышал: «$heardText» (нет «Атлас» в начале)")
                             JarvisUiState.setRecognized(heardText, false)
                         }
                     } else {
-                        JarvisUiState.live(JarvisUiState.Kind.WAIT, "Речь без «Джарвис», игнорирую")
+                        JarvisUiState.live(JarvisUiState.Kind.WAIT, "Речь без «Атлас», игнорирую")
                     }
                 }
                 return
             }
 
-            // Проверка вторым проходом: полная модель тоже должна услышать «Джарвис» в начале
+            // Проверка вторым проходом: полная модель тоже должна услышать «Атлас» в начале
             if (VERIFY_WITH_FULL_MODEL) {
                 val whole = decodeFull(pcm, 0)
                 if (!startsWithWake(whole, hit.conf)) {
-                    warn("«Джарвис» отклонён проверкой: полная модель услышала «$whole»")
+                    warn("«Атлас» отклонён проверкой: полная модель услышала «$whole»")
                     return
                 }
             }
 
-            // Команда сказана в той же фразе: «Джарвис, открой ватсап»
+            // Команда сказана в той же фразе: «Атлас, открой ватсап»
             val rest = cleanCommand(decodeFull(pcm, hit.commandFrom))
             fileLog("Слово активации услышано. Vosk понял команду: «$rest»")
             if (rest.isNotBlank()) JarvisUiState.setRecognized(rest, true)
 
             if (rest.isBlank()) {
-                // Одно слово «Джарвис»: фраза должна быть короткой
+                // Одно слово «Атлас»: фраза должна быть короткой
                 val seconds = pcm.size / SAMPLE_RATE_F
                 if (seconds > WAKE_ONLY_MAX_SEC) {
-                    dbg("Одно «Джарвис», но фраза слишком длинная ($seconds с), игнорирую")
+                    dbg("Одно «Атлас», но фраза слишком длинная ($seconds с), игнорирую")
                     return
                 }
                 enterAwait(null)
                 return
             }
             if (rest.split(" ").size > MAX_COMMAND_WORDS) {
-                dbg("Слишком длинная фраза после «Джарвис», игнорирую")
+                dbg("Слишком длинная фраза после «Атлас», игнорирую")
                 return
             }
             if (MESSAGES_VIA_GOOGLE && looksLikeMessageCommand(rest)) {
@@ -787,7 +787,7 @@ class JarvisListeningService : Service() {
         return wakeLike.matches(w) || w in WAKE_WORDS || w in wakeFragments
     }
 
-    // Полная модель должна услышать «Джарвис» среди первых слов фразы
+    // Полная модель должна услышать «Атлас» среди первых слов фразы
     private fun startsWithWake(fullText: String, wakeConf: Double): Boolean {
         val words = fullText.lowercase()
             .split(" ")
@@ -825,12 +825,12 @@ class JarvisListeningService : Service() {
     }
 
     /**
-     * Проход 1: ищем «Джарвис» в начале фразы.
+     * Проход 1: ищем «Атлас» в начале фразы.
      * Возвращает номер отсчёта, с которого начинается команда, или null, если это не обращение.
      */
     private fun detectWake(pcm: ShortArray): WakeHit? {
         // Каждую фразу разбираем НОВЫМ распознавателем: после reset() Vosk продолжал считать время
-        // с момента запуска (старт 13410 с), и «Джарвис» отклонялся как «не в начале фразы».
+        // с момента запуска (старт 13410 с), и «Атлас» отклонялся как «не в начале фразы».
         val m = model ?: return null
         val rec = try {
             try {
@@ -873,25 +873,25 @@ class JarvisListeningService : Service() {
             val duration = end - start
             val needConf = minConfNow()
             if (conf < needConf) {
-                warn("«Джарвис» отклонён: низкая уверенность ${fmt(conf)} (нужно ${fmt(needConf)})")
+                warn("«Атлас» отклонён: низкая уверенность ${fmt(conf)} (нужно ${fmt(needConf)})")
                 return null
             }
             if (duration < MIN_WAKE_SEC || duration > MAX_WAKE_SEC) {
-                warn("«Джарвис» отклонён: длительность слова ${fmt(duration)} с")
+                warn("«Атлас» отклонён: длительность слова ${fmt(duration)} с")
                 return null
             }
             if (start > maxWakeStartNow()) {
-                warn("«Джарвис» отклонён: слово не в начале фразы (старт ${fmt(start)} с)")
+                warn("«Атлас» отклонён: слово не в начале фразы (старт ${fmt(start)} с)")
                 return null
             }
             val level = segmentRms(pcm, start, end)
             val needRms = minWakeRmsNow()
             if (level < needRms) {
-                warn("«Джарвис» отклонён: слишком тихо (громкость ${level.toInt()}, нужно ${needRms.toInt()}). Подними чувствительность")
+                warn("«Атлас» отклонён: слишком тихо (громкость ${level.toInt()}, нужно ${needRms.toInt()}). Подними чувствительность")
                 return null
             }
-            fileLog("«Джарвис» принят: уверенность ${fmt(conf)}, громкость ${level.toInt()}, старт ${fmt(start)} с")
-            JarvisUiState.live(JarvisUiState.Kind.OK, "«Джарвис» услышан (уверенность ${fmt(conf)})")
+            fileLog("«Атлас» принят: уверенность ${fmt(conf)}, громкость ${level.toInt()}, старт ${fmt(start)} с")
+            JarvisUiState.live(JarvisUiState.Kind.OK, "«Атлас» услышан (уверенность ${fmt(conf)})")
 
             return WakeHit(
                 commandFrom = ((end + 0.05) * SAMPLE_RATE_INT).toInt(),
@@ -903,7 +903,7 @@ class JarvisListeningService : Service() {
         return null
     }
 
-    // Проход 2: полный словарь, распознаём всё, что идёт после слова «Джарвис»
+    // Проход 2: полный словарь, распознаём всё, что идёт после слова «Атлас»
     private fun decodeFull(pcm: ShortArray, from: Int): String {
         val rec = fullRec ?: return ""
         val start = from.coerceIn(0, pcm.size)
@@ -922,7 +922,7 @@ class JarvisListeningService : Service() {
         }
     }
 
-    // Убирает в начале команды «джарвис», его обрывки и слова-паразиты
+    // Убирает в начале команды «атлас», его обрывки и слова-паразиты
     private fun cleanCommand(raw: String): String {
         val words = raw.lowercase()
             .split(" ")
@@ -931,7 +931,7 @@ class JarvisListeningService : Service() {
 
         while (words.isNotEmpty()) {
             val w = words[0]
-            if (wakeLike.matches(w) || w in wakeFragments || w in WAKE_WORDS || w in leadFillers) {
+            if (isWakeLike(w) || w in leadFillers) {
                 words.removeAt(0)
             } else if (words.size >= 2 && wakeLike.matches(w + words[1])) {
                 words.removeAt(0)
@@ -958,7 +958,7 @@ class JarvisListeningService : Service() {
         val now = System.currentTimeMillis()
 
         if (USE_GOOGLE_FOR_COMMANDS && googleAvailable()) {
-            // Микрофон освобождаем для Google, пока Джарвис говорит и пока Google слушает
+            // Микрофон освобождаем для Google, пока Атлас говорит и пока Google слушает
             deafUntil = now + ACK_DEAF_MS
             state = State.WAKE
             googleActive = true
@@ -1015,7 +1015,7 @@ class JarvisListeningService : Service() {
         deafUntil = now + 500L
         micPaused = false
         JarvisUiState.commandListening = false
-        JarvisUiState.serviceStatus = "Слушаю: жду слово «Джарвис»"
+        JarvisUiState.serviceStatus = "Слушаю: жду слово «Атлас»"
 
         val text = heard?.removePrefix("__INTERRUPTED__")?.trim().orEmpty()
         dbg("Google понял команду: «$text»")
@@ -1053,8 +1053,8 @@ class JarvisListeningService : Service() {
     private fun startForegroundWithNotification() {
         val channelId = "jarvis_listening"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(channelId, "Джарвис слушает", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Ждёт слово «Джарвис»"
+            val channel = NotificationChannel(channelId, "Атлас слушает", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Ждёт слово «Атлас»"
                 setSound(null, null)
                 enableVibration(false)
             }
@@ -1068,8 +1068,8 @@ class JarvisListeningService : Service() {
         )
         val notification = NotificationCompat.Builder(this, channelId)
             .setContentIntent(openApp)
-            .setContentTitle("Джарвис в спящем режиме")
-            .setContentText("Скажите «Джарвис» для активации")
+            .setContentTitle("Атлас в спящем режиме")
+            .setContentText("Скажите «Атлас» для активации")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setSilent(true)
