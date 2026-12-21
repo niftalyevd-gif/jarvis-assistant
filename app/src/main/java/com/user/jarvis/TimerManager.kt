@@ -8,19 +8,13 @@ import android.content.Intent
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Секундомер + несколько именованных таймеров (в т.ч. для готовки).
- * Таймеры срабатывают через AlarmManager + уведомление + голос (если Феникс запущен).
- */
 object TimerManager {
 
     const val ACTION_TIMER_FIRE = "com.user.jarvis.TIMER_FIRE"
-    private const val PREFS = "phoenix_timers"
+    private const val PREFS = "atlas_timers"
     private const val KEY = "active"
 
-    // Секундомер (в памяти)
     private var stopwatchStart: Long = 0L
     private var stopwatchRunning = false
     private var stopwatchAccumulated = 0L
@@ -35,7 +29,6 @@ object TimerManager {
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
         val l = lower.trim()
 
-        // ----- Секундомер -----
         if (l.contains("секундомер") || l.contains("секндомер")) {
             when {
                 l.contains("старт") || l.contains("запусти") || l.contains("включи") || l.contains("начать") -> {
@@ -55,7 +48,6 @@ object TimerManager {
                     return if (rude) "Сейчас ${formatMs(elapsed)}." else "На секундомере ${formatMs(elapsed)}."
                 }
                 else -> {
-                    // просто «секундомер» — показать статус
                     val elapsed = currentStopwatch()
                     val state = if (stopwatchRunning) "идёт" else "остановлен"
                     return "Секундомер $state. Время: ${formatMs(elapsed)}."
@@ -63,22 +55,18 @@ object TimerManager {
             }
         }
 
-        // ----- Таймеры -----
         if (l.contains("таймер") || l.contains("поставь таймер") || l.contains("засеки") ||
             l.contains("через") && (l.contains("минут") || l.contains("секунд") || l.contains("час"))) {
 
-            // Отмена всех
             if (l.contains("отмени") || l.contains("удали") || l.contains("стоп все") || l.contains("очисти таймер")) {
                 cancelAll(context)
                 return if (rude) "Все таймеры снял." else "Все таймеры отменены."
             }
 
-            // Список
             if (l.contains("какие") || l.contains("список") || l.contains("мои таймер")) {
                 return listTimers(context, rude)
             }
 
-            // Попытка распарсить «таймер на 10 минут» / «засеки 5 минут на пасту»
             val parsed = parseTimer(l) ?: return null
             val item = TimerItem(newId(), parsed.name, parsed.ms, System.currentTimeMillis() + parsed.ms)
             addAndSchedule(context, item)
@@ -91,8 +79,6 @@ object TimerManager {
 
         return null
     }
-
-    // ---------- Секундомер ----------
 
     private fun startStopwatch() {
         if (!stopwatchRunning) {
@@ -121,12 +107,9 @@ object TimerManager {
         } else stopwatchAccumulated
     }
 
-    // ---------- Таймеры ----------
-
     private data class ParsedTimer(val name: String, val ms: Long)
 
     private fun parseTimer(l: String): ParsedTimer? {
-        // Ищем число + единицу
         val numMatch = Regex("(\\d+)\\s*(секунд|секунды|секунду|минут|минуты|минуту|час|часа|часов)").find(l)
             ?: return null
 
@@ -140,7 +123,6 @@ object TimerManager {
         }
         if (ms < 1000L || ms > 24 * 3_600_000L) return null
 
-        // Имя: всё после "на" или просто "таймер"
         var name = "таймер"
         val onMatch = Regex("на\\s+([а-яёa-z0-9\\s]{2,30})").find(l)
         if (onMatch != null) {
@@ -247,9 +229,6 @@ object TimerManager {
     }
 }
 
-/**
- * Приёмник срабатывания таймера.
- */
 class TimerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != TimerManager.ACTION_TIMER_FIRE) return
@@ -258,13 +237,12 @@ class TimerReceiver : BroadcastReceiver() {
 
         TimerManager.remove(context, id)
 
-        // Уведомление
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            val channelId = "phoenix_timers"
+            val channelId = "atlas_timers"
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(
-                    android.app.NotificationChannel(channelId, "Таймеры Феникса", android.app.NotificationManager.IMPORTANCE_HIGH)
+                    android.app.NotificationChannel(channelId, "Таймеры Атласа", android.app.NotificationManager.IMPORTANCE_HIGH)
                 )
             }
             val notif = androidx.core.app.NotificationCompat.Builder(context, channelId)
@@ -277,7 +255,6 @@ class TimerReceiver : BroadcastReceiver() {
             nm.notify(id, notif)
         } catch (_: Exception) {}
 
-        // Голос, если Феникс запущен
         try {
             JarvisCore.speakQuick("Таймер «$name» сработал.")
         } catch (_: Exception) {}
