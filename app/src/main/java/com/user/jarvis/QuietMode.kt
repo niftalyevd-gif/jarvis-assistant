@@ -3,13 +3,9 @@ package com.user.jarvis
 import android.content.Context
 import android.content.SharedPreferences
 
-/**
- * Режим «не слушай N минут / часов».
- * На это время фоновый сервис не реагирует на wake-word.
- */
 object QuietMode {
 
-    private const val PREFS = "phoenix_quiet"
+    private const val PREFS = "atlas_quiet"
     private const val KEY_UNTIL = "until"
 
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
@@ -18,13 +14,11 @@ object QuietMode {
         if (l.contains("не слушай") || l.contains("замолчи") || l.contains("тихо") ||
             l.contains("режим тишины") || l.contains("не реагируй") || l.contains("пауза слушания")) {
 
-            // Выключить режим
             if (l.contains("выключи") || l.contains("отмени") || l.contains("хватит") || l.contains("закончи")) {
                 clear(context)
                 return if (rude) "Ладно, снова слушаю." else "Режим тишины выключен. Снова слушаю."
             }
 
-            // «не слушай 30 минут», «замолчи на час»
             val minutes = parseMinutes(l)
             if (minutes != null && minutes > 0) {
                 val until = System.currentTimeMillis() + minutes * 60_000L
@@ -37,13 +31,11 @@ object QuietMode {
                 return if (rude) "Ок, молчу $text." else "Хорошо, не буду реагировать $text."
             }
 
-            // По умолчанию 30 минут
             val until = System.currentTimeMillis() + 30 * 60_000L
             setUntil(context, until)
             return if (rude) "Молчу полчаса." else "Не слушаю 30 минут."
         }
 
-        // Статус
         if (l.contains("ты слушаешь") || l.contains("режим тишины")) {
             val left = remainingMinutes(context)
             return if (left <= 0) {
