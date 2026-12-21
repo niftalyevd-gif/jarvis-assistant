@@ -15,9 +15,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/**
- * Утренняя / текущая сводка: время, батарея, погода, ближайшие напоминания.
- */
 object MorningBrief {
 
     private val http = OkHttpClient.Builder()
@@ -36,7 +33,6 @@ object MorningBrief {
     suspend fun build(context: Context, rude: Boolean): String = withContext(Dispatchers.IO) {
         val parts = mutableListOf<String>()
 
-        // Время и приветствие
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greet = when {
             hour in 5..11 -> if (rude) "Утро." else "Доброе утро."
@@ -47,7 +43,6 @@ object MorningBrief {
         val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         parts.add("$greet Сейчас $time.")
 
-        // Батарея
         try {
             val ifilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             val battery = context.registerReceiver(null, ifilter)
@@ -63,16 +58,9 @@ object MorningBrief {
             }
         } catch (_: Exception) {}
 
-        // Погода (через уже существующую логику координат)
         try {
             val weather = fetchWeather(context)
             if (weather != null) parts.add(weather)
-        } catch (_: Exception) {}
-
-        // Ближайшие напоминания
-        try {
-            val reminders = nextReminders(context)
-            if (reminders != null) parts.add(reminders)
         } catch (_: Exception) {}
 
         parts.joinToString(" ")
@@ -85,7 +73,7 @@ object MorningBrief {
                 ?: lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
                 ?: return null
 
-            val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=\( {loc.latitude}&longitude= \){loc.longitude}&current_weather=true"
             val request = Request.Builder().url(url).get().build()
             http.newCall(request).execute().use { response ->
                 val body = response.body?.string() ?: return null
@@ -98,12 +86,5 @@ object MorningBrief {
         } catch (_: Exception) {
             return null
         }
-    }
-
-    private fun nextReminders(context: Context): String? {
-        // Используем существующее хранилище Reminders через reflection-safe способ —
-        // просто возвращаем null если нет публичного API списка.
-        // Для простоты: если есть активные — скажем общее.
-        return null // будет улучшено при интеграции с Reminders
     }
 }
