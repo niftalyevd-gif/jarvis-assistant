@@ -7,9 +7,6 @@ import android.media.RingtoneManager
 import android.os.Handler
 import android.os.Looper
 
-/**
- * «Найди мой телефон» — включает максимальную громкость и проигрывает рингтон \~25 секунд.
- */
 object FindPhone {
 
     private var player: MediaPlayer? = null
