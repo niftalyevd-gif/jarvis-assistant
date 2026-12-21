@@ -73,7 +73,7 @@ object MorningBrief {
                 ?: lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
                 ?: return null
 
-            val url = "https://api.open-meteo.com/v1/forecast?latitude=\( {loc.latitude}&longitude= \){loc.longitude}&current_weather=true"
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
             val request = Request.Builder().url(url).get().build()
             http.newCall(request).execute().use { response ->
                 val body = response.body?.string() ?: return null
