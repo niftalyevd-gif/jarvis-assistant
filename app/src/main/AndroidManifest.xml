@@ -73,7 +73,7 @@
         <service
             android:name=".JarvisAccessibilityService"
             android:exported="false"
-            android:label="Jarvis"
+            android:label="Атлас"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -86,7 +86,7 @@
         <service
             android:name=".JarvisNotificationListener"
             android:exported="false"
-            android:label="Jarvis"
+            android:label="Атлас"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -98,6 +98,22 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".TimerReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.user.jarvis.TIMER_FIRE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".HabitReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.user.jarvis.HABIT_FIRE" />
             </intent-filter>
         </receiver>
 
