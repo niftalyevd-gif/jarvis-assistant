@@ -7,10 +7,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
 
-/**
- * Голосовое управление Wi-Fi, Bluetooth, авиарежимом и мобильными данными.
- * На современных Android многие действия только открывают настройки.
- */
 object SystemToggles {
 
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
