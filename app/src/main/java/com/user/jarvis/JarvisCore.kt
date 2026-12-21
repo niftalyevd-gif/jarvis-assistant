@@ -440,7 +440,7 @@ object JarvisCore {
 
             if (loc == null) return@withContext "Не могу определить координаты. Включи геолокацию."
 
-            val url = "https://api.open-meteo.com/v1/forecast?latitude=\( {loc.latitude}&longitude= \){loc.longitude}&current_weather=true"
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
             val request = Request.Builder().url(url).get().build()
             httpClient.newCall(request).execute().use { response ->
                 val body = response.body?.string() ?: return@withContext "Не могу получить погоду."
