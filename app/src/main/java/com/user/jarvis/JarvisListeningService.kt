@@ -196,7 +196,7 @@ class JarvisListeningService : Service() {
         private const val MIN_VOICED_CHUNKS = 3        // минимум 0,3 с голоса
 
         private val WAKE_WORDS = listOf(
-            "джарвис", "джарвес", "джарвез", "джервис", "жарвис", "джарвиз"
+            "атлас", "атлаз", "atlas", "атласа", "атласу", "атласе"
         )
 
         // Для очистки начала команды: «джарвис», его обрывки, слова-паразиты
