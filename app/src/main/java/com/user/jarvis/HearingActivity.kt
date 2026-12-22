@@ -17,7 +17,7 @@ import java.util.Locale
 
 /**
  * «Что он слышит»: живой уровень микрофона, последнее распознанное и список событий.
- * Показывает, почему Джарвис мог не отреагировать (слишком тихо, нет слова «Джарвис» и т.д.).
+ * Показывает, почему Атлас мог не отреагировать (слишком тихо, нет слова «Атлас» и т.д.).
  */
 class HearingActivity : AppCompatActivity() {
 
@@ -170,7 +170,7 @@ class HearingActivity : AppCompatActivity() {
 
         if (events.isEmpty()) {
             eventsContainer.addView(TextView(this).apply {
-                text = "Скажи «Джарвис…», и тут появятся события"
+                text = "Скажи «Атлас…», и тут появятся события"
                 setTextColor(Color.parseColor("#7FA3B5"))
                 textSize = 14f
                 setPadding(0, dp(6), 0, dp(6))
