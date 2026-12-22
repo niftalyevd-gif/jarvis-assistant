@@ -10,7 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
 
-/** Виджет на главный экран: нажатие открывает Джарвиса и сразу включает прослушивание. */
+/** Виджет на главный экран: нажатие открывает Атласа и сразу включает прослушивание. */
 class JarvisWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
