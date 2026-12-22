@@ -1,227 +1,159 @@
 package com.user.jarvis
 
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 
+/** Экран «Команды»: примеры фраз по разделам, чтобы не держать всё в голове. */
 class CommandsActivity : AppCompatActivity() {
 
-    private data class CommandGroup(
-        val title: String,
-        val hint: String,
-        val commands: List<String>
-    )
-
-    private val groups = listOf(
-        CommandGroup(
-            title = "Приложения и окна",
-            hint = "Управление запущенными программами",
-            commands = listOf(
-                "Атлас, открой ватсап / запусти <приложение>",
-                "Атлас, закрой ватсап (закрывает по-настоящему)",
-                "Атлас, закрой это приложение",
-                "Атлас, закрой все приложения",
-                "Атлас, сверни / на рабочий стол",
-                "Атлас, выключись (останавливает фоновый сервис)"
-            )
+    private val sections: List<Pair<String, List<String>>> = listOf(
+        "Приложения" to listOf(
+            "Атлас, открой ватсап",
+            "Атлас, закрой ватсап (закрывает по-настоящему)",
+            "Атлас, закрой это приложение",
+            "Атлас, закрой все приложения",
+            "Атлас, сверни (на рабочий стол)"
         ),
-        CommandGroup(
-            title = "Звонки и сообщения",
-            hint = "Часть команд уточняется через Google для точности имён",
-            commands = listOf(
-                "Атлас, позвони маме",
-                "Атлас, напиши в ватсап Диме: привет",
-                "Атлас, ответь: буду через десять минут (на последнее сообщение)"
-            )
+        "Звонки и сообщения" to listOf(
+            "Атлас, позвони маме",
+            "Атлас, напиши в ватсап Диме: привет",
+            "Атлас, ответь буду через десять минут (на последнее сообщение)"
         ),
-        CommandGroup(
-            title = "Телефон и система",
-            hint = "Громкость, экран, переключатели и поиск",
-            commands = listOf(
-                "Атлас, сколько заряда",
-                "Атлас, сделай громче / тише / громкость на пятьдесят",
-                "Атлас, яркость на семьдесят / ярче / темнее",
-                "Атлас, включи не беспокоить",
-                "Атлас, включи фонарик / камеру",
-                "Атлас, сделай скриншот",
-                "Атлас, запиши экран (откроет шторку с кнопкой записи)",
-                "Атлас, найди телефон"
-            )
+        "Телефон" to listOf(
+            "Атлас, сколько заряда",
+            "Атлас, сделай громче / тише / громкость на пятьдесят",
+            "Атлас, яркость на семьдесят / ярче / темнее",
+            "Атлас, включи не беспокоить",
+            "Атлас, включи фонарик",
+            "Атлас, сделай скриншот",
+            "Атлас, запиши экран (откроет шторку с кнопкой записи)"
         ),
-        CommandGroup(
-            title = "Время, сводка и привычки",
-            hint = "Таймеры, напоминания и ежедневный ритм",
-            commands = listOf(
-                "Атлас, утренняя сводка / сводка / что по плану / статус дня",
-                "Атлас, поставь таймер на 5 минут / секундомер",
-                "Атлас, напомни через час / в 18:00 ...",
-                "Команды привычек (отметка и проверка прогресса)",
-                "Атлас, не слушай (режим тишины QuietMode)"
-            )
+        "Музыка" to listOf(
+            "Атлас, включи музыку",
+            "Атлас, пауза",
+            "Атлас, следующая песня / предыдущая песня",
+            "Атлас, включи песню <название>"
         ),
-        CommandGroup(
-            title = "Знания и расчёты",
-            hint = "Офлайн-математика, погода и сеть",
-            commands = listOf(
-                "Атлас, сколько будет 145 * 28 (калькулятор)",
-                "Атлас, какая погода / температура",
-                "Атлас, что такое ... / кто такой ... (Википедия)",
-                "Атлас, найди в интернете / поищи ... / спроси у сети"
-            )
+        "Время и напоминания" to listOf(
+            "Атлас, сколько времени / какое сегодня число",
+            "Атлас, поставь таймер на десять минут",
+            "Атлас, напомни через час позвонить маме",
+            "Атлас, напомни завтра в девять утра про встречу",
+            "Атлас, какие у меня напоминания",
+            "Атлас, удали напоминания"
         ),
-        CommandGroup(
-            title = "Память, голос и тема",
-            hint = "Заметки, характер и оформление",
-            commands = listOf(
-                "Атлас, запиши заметку / добавь в заметки ...",
-                "Включи грубый режим / будь дерзким / без цензуры",
-                "Включи вежливый режим / будь вежливым",
-                "Голосовая смена темы оформления",
-                "Атлас, статус модели / состояние модели"
-            )
+        "Сценарии одной фразой" to listOf(
+            "Атлас, ложусь спать",
+            "Атлас, я дома",
+            "Атлас, режим работы",
+            "Атлас, я за рулём"
         ),
-        CommandGroup(
-            title = "Игры, код и нейросеть",
-            hint = "Развлечения, разбор задач и прямые запросы",
-            commands = listOf(
-                "Атлас, монетка / кубик / случайное число",
-                "Мини-игры и интерактивы (GameRouter)",
-                "Вопросы по коду и сборке (CodeMentor)",
-                "Нейросеть <запрос> / Гемма <запрос>"
-            )
+        "Режим за рулём" to listOf(
+            "Атлас, включи режим за рулём (читает сообщения вслух)",
+            "Атлас, прочитай сообщения",
+            "Атлас, выключи режим за рулём"
+        ),
+        "Поиск по телефону" to listOf(
+            "Атлас, какие у меня сегодня события",
+            "Атлас, что в календаре завтра",
+            "Атлас, найди файл отчёт",
+            "Атлас, сколько у меня фото сегодня"
+        ),
+        "Перевод" to listOf(
+            "Атлас, как по-английски где вокзал",
+            "Атлас, переведи на немецкий доброе утро"
+        ),
+        "Заметки и память" to listOf(
+            "Атлас, запиши заметку купить хлеб",
+            "Атлас, прочитай заметки",
+            "Атлас, запомни, что у меня встреча в пятницу"
         )
     )
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        ThemeUtil.applyTheme(this)
-        super.onCreate(savedInstanceState)
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-        val accent = ThemeUtil.accentColor(this)
-        val bgStart = ContextCompat.getColor(this, R.color.bg_dark_start)
-        val bgEnd = ContextCompat.getColor(this, R.color.bg_dark_end)
-        val textPrimary = ContextCompat.getColor(this, R.color.text_primary)
-        val textSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val accent = JarvisSettings.accent(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(bgStart, bgEnd)
-            )
+            setBackgroundResource(R.drawable.bg_main_gradient)
+            fitsSystemWindows = true
         }
 
-        // Верхняя панель
-        val header = LinearLayout(this).apply {
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(14), dp(16), dp(10))
+            setPadding(dp(16), dp(14), dp(16), dp(10))
         }
-        val backBtn = ImageButton(this).apply {
+        val back = ImageView(this).apply {
             setImageResource(R.drawable.ic_back)
             setColorFilter(accent)
-            background = null
-            contentDescription = "Назад"
             setOnClickListener { finish() }
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         }
         val title = TextView(this).apply {
-            text = "Команды Атласа"
-            textSize = 21f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(textPrimary)
-            setPadding(dp(10), 0, 0, 0)
+            text = "Команды"
+            textSize = 24f
+            setTextColor(accent)
+            setPadding(dp(14), 0, 0, 0)
         }
-        header.addView(backBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
-        header.addView(title)
-        root.addView(header)
+        top.addView(back)
+        top.addView(title)
+        root.addView(top)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(24))
+        }
+
+        for ((name, lines) in sections) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_card)
+                tag = "stroke1"
+                setPadding(dp(16), dp(12), dp(16), dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
+            }
+            card.addView(TextView(this).apply {
+                text = name
+                textSize = 17f
+                setTextColor(accent)
+                setPadding(0, 0, 0, dp(6))
+            })
+            for (line in lines) {
+                card.addView(TextView(this).apply {
+                    text = "•  $line"
+                    textSize = 15f
+                    setTextColor(Color.parseColor("#E8FFFF"))
+                    setPadding(0, dp(3), 0, dp(3))
+                })
+            }
+            content.addView(card)
+        }
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            setPadding(dp(14), dp(4), dp(14), dp(20))
+            addView(content)
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        root.addView(
+            scroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
 
-        // Короткая памятка как обращаться
-        val tipCard = makeCard(accent, alphaBg = 0x44).apply {
-            addView(TextView(this@CommandsActivity).apply {
-                text = "Как говорить: начинай с «Атлас» в фоне или пиши/диктуй команду напрямую. Короткие заметки и расчёты работают офлайн."
-                textSize = 13f
-                setTextColor(textSecondary)
-                setLineSpacing(dp(2).toFloat(), 1.15f)
-            })
-        }
-        container.addView(tipCard, cardParams(bottomDp = 12))
-
-        groups.forEachIndexed { idx, group ->
-            val card = makeCard(accent, alphaBg = 0x33)
-
-            val groupTitle = TextView(this).apply {
-                text = group.title
-                textSize = 17f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(accent)
-            }
-            val groupHint = TextView(this).apply {
-                text = group.hint
-                textSize = 12f
-                setTextColor(textSecondary)
-                setPadding(0, dp(2), 0, dp(8))
-            }
-            card.addView(groupTitle)
-            card.addView(groupHint)
-
-            group.commands.forEach { cmd ->
-                val row = TextView(this).apply {
-                    text = "•  $cmd"
-                    textSize = 14f
-                    setTextColor(textPrimary)
-                    setPadding(0, dp(4), 0, dp(4))
-                    setLineSpacing(dp(2).toFloat(), 1.1f)
-                }
-                card.addView(row)
-            }
-
-            val bottomMargin = if (idx == groups.lastIndex) 8 else 12
-            container.addView(card, cardParams(bottomDp = bottomMargin))
-        }
-
-        scroll.addView(container)
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        ThemeUtil.apply(root, accent)
     }
-
-    private fun makeCard(accent: Int, alphaBg: Int): LinearLayout {
-        val bg = GradientDrawable().apply {
-            cornerRadius = dp(18).toFloat()
-            setColor(Color.argb(alphaBg, 26, 20, 56))
-            setStroke(dp(1.5f), Color.argb(0x99, Color.red(accent), Color.green(accent), Color.blue(accent)))
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = bg
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-    }
-
-    private fun cardParams(bottomDp: Int): LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            bottomMargin = dp(bottomDp)
-        }
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
 }
