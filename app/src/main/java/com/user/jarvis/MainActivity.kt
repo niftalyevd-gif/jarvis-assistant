@@ -932,7 +932,7 @@ class MainActivity : AppCompatActivity() {
         }, 600L)
     }
 
-    /**
+
         /**
      * Заставка при запуске: видео res/raw/intro.mp4.
      * Тап по экрану пропускает заставку.
