@@ -40,6 +40,9 @@ object PhoneActions {
         val lower = text.lowercase().trim()
         val rude = Personality.rudeModeEnabled
 
+        // Будильники: несколько времён, дни недели, выключение
+        AlarmTools.tryHandle(context, lower, rude)?.let { return it }
+
         // Сообщения: «напиши в ватсап Диме привет и отправь»
         val messageReply = MessageActions.tryHandle(context, text)
         if (messageReply != null) return messageReply
