@@ -167,7 +167,7 @@ class ParticleSphereView @JvmOverloads constructor(
         if (h in 90f..170f) {
             // зелёный в HSL кажется самым светлым, поэтому делаем его тёмным и чистым
             h = 135f
-            l -= 0.15f
+            l -= 0.24f
         } else if (h in 245f..295f) {
             // фиолетовый чуть темнее
             l -= 0.09f
