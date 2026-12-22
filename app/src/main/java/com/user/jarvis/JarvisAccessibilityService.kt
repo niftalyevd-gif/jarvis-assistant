@@ -346,7 +346,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun step(t: MessageTask) {
         val root = rootInActiveWindow ?: return
 
-        // Работаем только внутри мессенджеров (не в самом Джарвисе и не в других приложениях)
+        // Работаем только внутри мессенджеров (не в самом Атласе и не в других приложениях)
         val pkg = root.packageName?.toString() ?: return
         if (pkg !in messengerPackages && pkg !in t.packages) return
 
