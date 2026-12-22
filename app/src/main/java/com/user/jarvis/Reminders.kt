@@ -22,7 +22,7 @@ object Reminders {
     private class Parsed(val at: Long, val text: String)
 
     private val fillers = setOf(
-        "что", "чтобы", "о", "про", "насчёт", "насчет", "и", "надо", "нужно", "мне", "пожалуйста"
+        "что", "чтобы", "и", "надо", "нужно", "мне", "пожалуйста"
     )
 
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
@@ -39,11 +39,12 @@ object Reminders {
         val rest = m.groupValues[1].trim()
 
         val firstWord = rest.split(Regex("\\s+")).firstOrNull { it != "мне" && it != "пожалуйста" } ?: return null
-        val timeStarters = setOf("через", "в", "завтра", "послезавтра", "сегодня")
-        if (firstWord !in timeStarters) return null
+        val timeStarters = setOf("через", "в", "во", "на", "завтра", "послезавтра", "сегодня")
+        val dateStarter = firstWord.all { it.isDigit() } || firstWord in ordGen || firstWord == "двадцать" || firstWord == "тридцать"
+        if (firstWord !in timeStarters && !dateStarter) return null
 
         val parsed = parse(rest)
-            ?: return if (rude) "Время не понял. Скажи: через десять минут или через 13 дней в 7 утра."
+            ?: return if (dateStarter) null else return if (rude) "Время не понял. Скажи: через десять минут или через 13 дней в 7 утра."
             else "Не понял время, сэр. Скажите, например: напомни через десять минут позвонить маме или через 13 дней в 7 утра про свадьбу."
 
         val item = Item(newId(), parsed.at, parsed.text.ifBlank { "напоминание" })
@@ -53,7 +54,7 @@ object Reminders {
         else "Хорошо, напомню ${whenText(item.at)}, сэр: ${item.text}."
     }
 
-    private fun parseClockAt(tokens: List<String>, startIdx: Int): Triple<Int, Int, Int>? {
+    fun parseClockAt(tokens: List<String>, startIdx: Int): Triple<Int, Int, Int>? {
         var j = startIdx
         val tk = tokens.getOrNull(j) ?: return null
         val hour: Int
@@ -110,6 +111,80 @@ object Reminders {
         if (adjustedHour !in 0..23 || minute !in 0..59) return null
         return Triple(adjustedHour, minute, j)
     }
+    private val monthsGen = mapOf(
+        "января" to 0, "февраля" to 1, "марта" to 2, "апреля" to 3, "мая" to 4, "июня" to 5,
+        "июля" to 6, "августа" to 7, "сентября" to 8, "октября" to 9, "ноября" to 10, "декабря" to 11
+    )
+
+    private val ordGen = mapOf(
+        "первого" to 1, "второго" to 2, "третьего" to 3, "четвертого" to 4, "пятого" to 5, "шестого" to 6,
+        "седьмого" to 7, "восьмого" to 8, "девятого" to 9, "десятого" to 10, "одиннадцатого" to 11,
+        "двенадцатого" to 12, "тринадцатого" to 13, "четырнадцатого" to 14, "пятнадцатого" to 15,
+        "шестнадцатого" to 16, "семнадцатого" to 17, "восемнадцатого" to 18, "девятнадцатого" to 19,
+        "двадцатого" to 20, "тридцатого" to 30
+    )
+
+    private val ordUnits = mapOf(
+        "первого" to 1, "второго" to 2, "третьего" to 3, "четвертого" to 4, "пятого" to 5,
+        "шестого" to 6, "седьмого" to 7, "восьмого" to 8, "девятого" to 9
+    )
+
+    private val weekdays = mapOf(
+        "понедельник" to Calendar.MONDAY, "вторник" to Calendar.TUESDAY, "среду" to Calendar.WEDNESDAY,
+        "среда" to Calendar.WEDNESDAY, "четверг" to Calendar.THURSDAY, "пятницу" to Calendar.FRIDAY,
+        "пятница" to Calendar.FRIDAY, "субботу" to Calendar.SATURDAY, "суббота" to Calendar.SATURDAY,
+        "воскресенье" to Calendar.SUNDAY
+    )
+
+    /** Дата словами или цифрами: «4 января», «пятого января», «двадцать пятого марта», «в субботу». */
+    private fun parseDate(tokens: List<String>, start: Int): Triple<Calendar, Int, Boolean>? {
+        var j = start
+        if (tokens.getOrNull(j) == "на") j++
+        val t = tokens.getOrNull(j) ?: return null
+
+        if (t == "в" || t == "во") {
+            val w = weekdays[tokens.getOrNull(j + 1)]
+            if (w != null) {
+                val c = Calendar.getInstance()
+                var diff = (w - c.get(Calendar.DAY_OF_WEEK) + 7) % 7
+                if (diff == 0) diff = 7
+                c.add(Calendar.DAY_OF_YEAR, diff)
+                return Triple(c, j + 2, false)
+            }
+            return null
+        }
+
+        var day = -1
+        var k = j
+        if (t.isNotEmpty() && t.all { it.isDigit() } && t.length <= 2) {
+            day = t.toInt()
+            k = j + 1
+        } else if (t == "двадцать" || t == "тридцать") {
+            val u = ordUnits[tokens.getOrNull(j + 1)]
+            if (u != null) {
+                day = (if (t == "двадцать") 20 else 30) + u
+                k = j + 2
+            }
+        } else {
+            val o = ordGen[t]
+            if (o != null) {
+                day = o
+                k = j + 1
+            }
+        }
+        if (day !in 1..31) return null
+        val month = monthsGen[tokens.getOrNull(k)] ?: return null
+
+        val c = Calendar.getInstance()
+        c.set(Calendar.MONTH, month)
+        c.set(Calendar.DAY_OF_MONTH, day)
+        c.set(Calendar.HOUR_OF_DAY, 0)
+        c.set(Calendar.MINUTE, 0)
+        c.set(Calendar.SECOND, 0)
+        c.set(Calendar.MILLISECOND, 0)
+        return Triple(c, k + 1, true)
+    }
+
     private fun parse(rest: String): Parsed? {
         val tokens = rest.replace(",", " ").split(Regex("\\s+")).filter { it.isNotEmpty() }.toMutableList()
         while (tokens.isNotEmpty() && (tokens[0] == "мне" || tokens[0] == "пожалуйста")) tokens.removeAt(0)
@@ -118,6 +193,7 @@ object Reminders {
         val now = System.currentTimeMillis()
         var idx: Int
         val at: Long
+        val dateParsed = parseDate(tokens, 0)
 
         if (tokens[0] == "через") {
             val t = tokens.getOrNull(1) ?: return null
@@ -179,6 +255,28 @@ object Reminders {
 
             if (cal.timeInMillis <= now) return null
             at = cal.timeInMillis
+        } else if (dateParsed != null) {
+            // «4 января в 7 утра», «в субботу в десять»
+            var j2 = dateParsed.second
+            var hh = 9
+            var mm = 0
+            if (tokens.getOrNull(j2) == "в") {
+                val pc = parseClockAt(tokens, j2 + 1)
+                if (pc != null) {
+                    hh = pc.first
+                    mm = pc.second
+                    j2 = pc.third
+                }
+            }
+            val c = dateParsed.first
+            c.set(Calendar.HOUR_OF_DAY, hh)
+            c.set(Calendar.MINUTE, mm)
+            c.set(Calendar.SECOND, 0)
+            c.set(Calendar.MILLISECOND, 0)
+            if (c.timeInMillis <= now && dateParsed.third) c.add(Calendar.YEAR, 1)
+            if (c.timeInMillis <= now) return null
+            at = c.timeInMillis
+            idx = j2
         } else {
             var dayOffset = 0
             var explicitToday = false
