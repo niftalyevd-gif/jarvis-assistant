@@ -369,7 +369,7 @@ object PhoneActions {
             val intent = Intent(AlarmClock.ACTION_SET_ALARM)
                 .putExtra(AlarmClock.EXTRA_HOUR, hour)
                 .putExtra(AlarmClock.EXTRA_MINUTES, minute)
-                .putExtra(AlarmClock.EXTRA_MESSAGE, "Джарвис")
+                .putExtra(AlarmClock.EXTRA_MESSAGE, "Атлас")
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             context.startActivity(newTask(intent))
             val label = String.format("%02d:%02d", hour, minute)
