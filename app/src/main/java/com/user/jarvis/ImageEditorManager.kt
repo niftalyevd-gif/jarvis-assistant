@@ -110,7 +110,7 @@ object ImageEditorManager {
     private fun translateToEnglishFree(text: String): String {
         return try {
             val clean = text
-                .replace(Regex("(?i)(джарвис|нарисуй|сгенерируй|создай фото|создай картинку|сделай картинку|отредактируй фото)"), "")
+                .replace(Regex("(?i)(атлас|нарисуй|сгенерируй|создай фото|создай картинку|сделай картинку|отредактируй фото)"), "")
                 .trim()
             if (clean.isBlank()) return "futuristic assistant portrait"
 
@@ -221,6 +221,6 @@ object ImageEditorManager {
             setDataAndType(imageUri, "image/*")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "Готовое фото от Джарвиса"))
+        context.startActivity(Intent.createChooser(intent, "Готовое фото от Атласа"))
     }
 }
