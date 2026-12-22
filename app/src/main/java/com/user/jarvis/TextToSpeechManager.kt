@@ -7,13 +7,15 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.speech.tts.TextToSpeech
 import android.util.Log
-import java.io.File
-import java.io.IOException
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
+import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -21,6 +23,11 @@ class TextToSpeechManager(context: Context) {
 
     companion object {
         private const val TAG = "JarvisVoice"
+        private const val PREFS_NAME = "atlas_voice_prefs"
+        private const val KEY_SELECTED_VOICE = "selected_voice"
+        private const val RHVOICE_PACKAGE = "com.github.olga_yakovleva.rhvoice.android"
+        private const val RHVOICE_ASSETS_DIR = "rhvoice"
+        private const val RHVOICE_LIST_FILE = "rhvoice/voices_list.txt"
         private const val VOICE_DIR_NAME = "denis"
         private const val PREFERRED_MODEL_FILE = "ru_RU-denis-medium.onnx"
         private const val FALLBACK_MODEL_FILE = "model.onnx"
@@ -29,6 +36,7 @@ class TextToSpeechManager(context: Context) {
     }
 
     private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val audioManager =
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -37,6 +45,12 @@ class TextToSpeechManager(context: Context) {
 
     @Volatile
     private var ready = false
+
+    @Volatile
+    private var rhReady = false
+
+    @Volatile
+    private var rhTts: TextToSpeech? = null
 
     @Volatile
     private var currentTrack: AudioTrack? = null
@@ -53,10 +67,127 @@ class TextToSpeechManager(context: Context) {
     private fun saveTtsLog(message: String, error: Throwable? = null) {
         CrashLogger.log("TTS: $message", error)
     }
+    fun availableVoices(): List<String> {
+        val result = linkedSetOf<String>()
+        try {
+            appContext.assets.open(RHVOICE_LIST_FILE).bufferedReader().useLines { lines ->
+                lines.map { it.trim().lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .forEach { result.add(it) }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            appContext.assets.list("$RHVOICE_ASSETS_DIR/voices")
+                ?.map { it.trim().lowercase() }
+                ?.filter { it.isNotEmpty() }
+                ?.forEach { result.add(it) }
+        } catch (_: Exception) {
+        }
+        result.add("denis")
+        return result.toList()
+    }
+
+    fun currentVoice(): String {
+        val saved = prefs.getString(KEY_SELECTED_VOICE, null)?.trim()?.lowercase()
+        if (!saved.isNullOrEmpty()) return saved
+        val voices = availableVoices()
+        return voices.firstOrNull { it != "denis" } ?: "denis"
+    }
+
+    fun selectVoice(voiceName: String): Boolean {
+        val target = voiceName.trim().lowercase()
+        if (target.isEmpty()) return false
+        val all = availableVoices()
+        val matched = all.firstOrNull { it == target || it.contains(target) || target.contains(it) }
+            ?: return false
+        prefs.edit().putString(KEY_SELECTED_VOICE, matched).apply()
+        applyRhVoiceSelection(matched)
+        saveTtsLog("Выбран голос: $matched")
+        return true
+    }
 
     fun reload() {
+        initRhVoice()
         executor.execute {
+            copyRhVoiceAssetsIfNeeded()
             initEngineInternal()
+        }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            appContext.packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun initRhVoice() {
+        try {
+            rhReady = false
+            rhTts?.stop()
+            rhTts?.shutdown()
+            rhTts = null
+
+            if (!isPackageInstalled(RHVOICE_PACKAGE)) {
+                saveTtsLog("Пакет RHVoice ($RHVOICE_PACKAGE) не установлен, активен резервный sherpa-onnx")
+                return
+            }
+
+            rhTts = TextToSpeech(appContext, { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val engine = rhTts ?: return@TextToSpeech
+                    engine.language = Locale("ru", "RU")
+                    engine.setPitch(0.94f)
+                    engine.setSpeechRate(0.98f)
+                    applyRhVoiceSelection(currentVoice())
+                    rhReady = true
+                    saveTtsLog("RHVoice готов, голос=${currentVoice()}")
+                } else {
+                    rhReady = false
+                    saveTtsLog("Ошибка инициализации RHVoice: status=$status")
+                }
+            }, RHVOICE_PACKAGE)
+        } catch (e: Throwable) {
+            rhReady = false
+            rhTts = null
+            saveTtsLog("Сбой запуска RHVoice: ${e.message}", e)
+        }
+    }
+
+    private fun applyRhVoiceSelection(selected: String) {
+        val engine = rhTts ?: return
+        try {
+            val voices = engine.voices ?: return
+            val target = voices.firstOrNull { v ->
+                v.locale.language.equals("ru", ignoreCase = true) &&
+                    v.name.lowercase().contains(selected.lowercase())
+            } ?: voices.firstOrNull { v ->
+                v.locale.language.equals("ru", ignoreCase = true)
+            }
+            if (target != null) {
+                engine.voice = target
+                saveTtsLog("Назначен голос RHVoice: ${target.name}")
+            }
+        } catch (e: Throwable) {
+            saveTtsLog("Не удалось переключить голос RHVoice: ${e.message}", e)
+        }
+    }
+    private fun copyRhVoiceAssetsIfNeeded() {
+        try {
+            val items = appContext.assets.list(RHVOICE_ASSETS_DIR) ?: return
+            if (items.isEmpty()) return
+            val targetDir = File(appContext.filesDir, "rhvoice_data")
+            val marker = File(targetDir, ".copied")
+            if (marker.exists()) return
+            targetDir.deleteRecursively()
+            copyAssetPath(RHVOICE_ASSETS_DIR, targetDir)
+            marker.writeText("ok")
+            saveTtsLog("Данные RHVoice скопированы в ${targetDir.absolutePath}")
+        } catch (e: Throwable) {
+            saveTtsLog("Ошибка копирования данных RHVoice: ${e.message}", e)
         }
     }
 
@@ -68,21 +199,6 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
-    private fun hasAssetVoiceFiles(): Boolean {
-        return try {
-            val rootItems = appContext.assets.list(VOICE_DIR_NAME)?.toSet() ?: emptySet()
-            val dataItems = appContext.assets.list("$VOICE_DIR_NAME/$DATA_DIR") ?: emptyArray()
-            resolveModelFileName(rootItems) != null &&
-                rootItems.contains(TOKENS_FILE) &&
-                dataItems.isNotEmpty()
-        } catch (e: Exception) {
-            saveTtsLog("Ошибка проверки assets/$VOICE_DIR_NAME: ${e.message}", e)
-            false
-        }
-    }
-
-    // espeak-ng не умеет читать данные из assets, поэтому копируем папку
-    // espeak-ng-data в память телефона (один раз) и отдаём движку обычный путь.
     private fun copyAssetPath(assetPath: String, target: File) {
         val children = appContext.assets.list(assetPath)
         if (children.isNullOrEmpty()) {
@@ -91,8 +207,7 @@ class TextToSpeechManager(context: Context) {
                     target.parentFile?.mkdirs()
                     target.outputStream().use { output -> input.copyTo(output) }
                 }
-            } catch (e: IOException) {
-                // пустая папка, а не файл
+            } catch (_: IOException) {
                 target.mkdirs()
             }
         } else {
@@ -103,45 +218,15 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
-    private fun countFiles(dir: File): Pair<Int, Long> {
-        var count = 0
-        var size = 0L
-        dir.walkTopDown().forEach {
-            if (it.isFile) {
-                count++
-                size += it.length()
-            }
-        }
-        return Pair(count, size)
-    }
-
-    // Копируем ВЕСЬ голос (модель, tokens, espeak-ng-data) в память телефона один раз
-    // и дальше работаем только с обычными путями, без assets.
     private fun prepareVoiceDir(): File {
         val voiceDir = File(appContext.filesDir, "voice_denis_v2")
         val marker = File(voiceDir, ".copied")
-
         if (!marker.exists()) {
-            saveTtsLog("Копирую весь голос из assets в память телефона")
+            saveTtsLog("Копирую резервный голос sherpa-onnx из assets")
             voiceDir.deleteRecursively()
             copyAssetPath(VOICE_DIR_NAME, voiceDir)
             marker.writeText("ok")
-            saveTtsLog("Копирование голоса завершено")
         }
-
-        val (count, size) = countFiles(File(voiceDir, DATA_DIR))
-        saveTtsLog("espeak-ng-data: файлов=$count, байт=$size")
-
-        val keyFiles = listOf(
-            "phondata", "phontab", "phonindex", "intonations",
-            "ru_dict", "lang/zle/ru"
-        )
-        val keyReport = keyFiles.joinToString(", ") { name ->
-            val f = File(voiceDir, "$DATA_DIR/$name")
-            "$name=" + if (f.exists()) "${f.length()}" else "НЕТ"
-        }
-        saveTtsLog("Ключевые файлы espeak: $keyReport")
-
         return voiceDir
     }
 
@@ -156,20 +241,14 @@ class TextToSpeechManager(context: Context) {
             val dataItems = appContext.assets.list("$VOICE_DIR_NAME/$DATA_DIR") ?: emptyArray()
 
             if (modelName == null || !rootItems.contains(TOKENS_FILE) || dataItems.isEmpty()) {
-                saveTtsLog("В assets/$VOICE_DIR_NAME нет нужных файлов (onnx, $TOKENS_FILE, $DATA_DIR)")
+                saveTtsLog("В assets/$VOICE_DIR_NAME нет файлов резервного голоса")
                 return
             }
-
-            saveTtsLog("Загрузка голоса из assets/$VOICE_DIR_NAME ($modelName)")
 
             val voiceDir = prepareVoiceDir()
             val modelFile = File(voiceDir, modelName)
             val tokensFile = File(voiceDir, TOKENS_FILE)
             val dataDirFile = File(voiceDir, DATA_DIR)
-            saveTtsLog(
-                "Модель: ${modelFile.absolutePath} (${modelFile.length()} байт), " +
-                    "tokens: ${tokensFile.length()} байт"
-            )
 
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
@@ -185,42 +264,14 @@ class TextToSpeechManager(context: Context) {
 
             tts = OfflineTts(config = config)
             ready = true
-            Log.i(TAG, "Голос Дениса успешно загружен из assets")
-            saveTtsLog("Голос Дениса успешно загружен из assets")
+            saveTtsLog("Резервный голос sherpa-onnx загружен")
         } catch (e: Throwable) {
             ready = false
             tts = null
-            Log.e(TAG, "Не удалось загрузить голос Дениса", e)
-            saveTtsLog("Не удалось загрузить голос Дениса: ${e.message}", e)
+            Log.e(TAG, "Не удалось загрузить резервный голос", e)
+            saveTtsLog("Не удалось загрузить резервный голос: ${e.message}", e)
         }
     }
-
-    // Достаём из системного лога ТОЛЬКО свои сообщения приложения (нативные сообщения sherpa)
-    private fun dumpNativeLog(title: String, maxLines: Int) {
-        try {
-            val pid = android.os.Process.myPid()
-            val process = Runtime.getRuntime().exec(
-                arrayOf("logcat", "-d", "-t", "3000", "--pid=$pid")
-            )
-            val lines = process.inputStream.bufferedReader().readLines()
-            val filtered = lines.filter {
-                it.contains("sherpa", ignoreCase = true) ||
-                    it.contains("espeak", ignoreCase = true) ||
-                    it.contains("piper", ignoreCase = true)
-            }.map {
-                // убираем длинный путь к исходникам, чтобы журнал был короче
-                it.replace("/home/runner/work/sherpa-onnx/sherpa-onnx/sherpa-onnx/csrc/", "")
-                    .replace(Regex("^\\S+ \\S+\\s+\\d+\\s+\\d+ "), "")
-            }.takeLast(maxLines)
-            saveTtsLog(
-                "Нативный лог [$title] (отобрано ${filtered.size}, всего ${lines.size}):\n" +
-                    filtered.joinToString("\n")
-            )
-        } catch (e: Throwable) {
-            saveTtsLog("Не удалось прочитать нативный лог: ${e.message}", e)
-        }
-    }
-
     private fun requestAudioFocus() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -248,7 +299,6 @@ class TextToSpeechManager(context: Context) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Ошибка получения аудиофокуса", e)
-            saveTtsLog("Ошибка получения аудиофокуса: ${e.message}", e)
         }
     }
 
@@ -290,100 +340,62 @@ class TextToSpeechManager(context: Context) {
 
     private fun splitText(text: String): List<String> {
         val maxLength = 220
-
-        if (text.length <= maxLength) {
-            return listOf(text)
-        }
+        if (text.length <= maxLength) return listOf(text)
 
         val sentences = text.split(Regex("(?<=[.?!])\\s+"))
         val result = mutableListOf<String>()
         val current = StringBuilder()
 
         for (sentence in sentences) {
-            if (current.isNotEmpty() &&
-                current.length + sentence.length + 1 > maxLength
-            ) {
+            if (current.isNotEmpty() && current.length + sentence.length + 1 > maxLength) {
                 result.add(current.toString())
                 current.clear()
             }
-
-            if (current.isNotEmpty()) {
-                current.append(' ')
-            }
-
+            if (current.isNotEmpty()) current.append(' ')
             current.append(sentence)
         }
 
-        if (current.isNotEmpty()) {
-            result.add(current.toString())
-        }
-
+        if (current.isNotEmpty()) result.add(current.toString())
         return result
     }
-
     fun speak(text: String, languageTag: String = "ru-RU") {
         val prepared = prepare(text)
-
-        if (prepared.isBlank()) {
-            Log.w(TAG, "Пустой текст для озвучки")
-            saveTtsLog("Пустой текст для озвучки")
-            return
-        }
+        if (prepared.isBlank()) return
 
         stop()
         val currentGeneration = generation.get()
-        saveTtsLog("speak() вызван (gen=$currentGeneration): $prepared")
+        val selected = currentVoice()
+
+        if (selected != "denis" && rhReady) {
+            val engine = rhTts
+            if (engine != null) {
+                applyRhVoiceSelection(selected)
+                requestAudioFocus()
+                val res = engine.speak(prepared, TextToSpeech.QUEUE_FLUSH, null, "atlas_$currentGeneration")
+                if (res == TextToSpeech.SUCCESS) {
+                    saveTtsLog("Озвучка через RHVoice ($selected): $prepared")
+                    return
+                }
+            }
+        }
 
         executor.execute {
             try {
-                if (currentGeneration != generation.get()) {
-                    saveTtsLog("Отмена озвучки: устарел generation")
-                    return@execute
-                }
-
+                if (currentGeneration != generation.get()) return@execute
                 val engine = tts
                 if (!ready || engine == null) {
-                    Log.e(TAG, "Голос ещё не готов или не загрузился")
-                    saveTtsLog("Голос ещё не готов или не загрузился (ready=$ready, engineNull=${engine == null})")
+                    saveTtsLog("Голос ещё не готов (ready=$ready)")
                     return@execute
                 }
 
                 requestAudioFocus()
 
                 for (chunk in splitText(prepared)) {
-                    if (currentGeneration != generation.get()) {
-                        saveTtsLog("Прерван цикл чанков по generation")
-                        break
-                    }
+                    if (currentGeneration != generation.get()) break
+                    val audio = engine.generate(text = chunk, sid = 0, speed = 1.0f)
+                    if (currentGeneration != generation.get()) break
+                    if (audio.samples.isEmpty() || audio.sampleRate <= 0) continue
 
-                    Log.i(TAG, "Генерирую речь: $chunk")
-                    saveTtsLog("Генерация речи: $chunk")
-
-                    val audio = engine.generate(
-                        text = chunk,
-                        sid = 0,
-                        speed = 1.0f
-                    )
-
-                    if (currentGeneration != generation.get()) {
-                        saveTtsLog("Прерван после generate по generation")
-                        break
-                    }
-
-                    if (audio.samples.isEmpty()) {
-                        Log.e(TAG, "Sherpa вернул пустой аудиомассив")
-                        saveTtsLog("Sherpa вернул пустой аудиомассив")
-                        dumpNativeLog("при озвучке", 8)
-                        continue
-                    }
-
-                    if (audio.sampleRate <= 0) {
-                        Log.e(TAG, "Некорректная частота: ${audio.sampleRate}")
-                        saveTtsLog("Некорректная частота: ${audio.sampleRate}")
-                        continue
-                    }
-
-                    saveTtsLog("Синтезировано сэмплов=${audio.samples.size}, rate=${audio.sampleRate}")
                     playSamples(
                         samples = audio.samples,
                         sampleRate = audio.sampleRate,
@@ -392,7 +404,7 @@ class TextToSpeechManager(context: Context) {
                 }
             } catch (e: Throwable) {
                 Log.e(TAG, "Ошибка генерации или воспроизведения речи", e)
-                saveTtsLog("Ошибка генерации или воспроизведения речи: ${e.message}", e)
+                saveTtsLog("Ошибка речи: ${e.message}", e)
             } finally {
                 if (currentGeneration == generation.get()) {
                     abandonAudioFocus()
@@ -401,17 +413,10 @@ class TextToSpeechManager(context: Context) {
         }
     }
 
-    private fun playSamples(
-        samples: FloatArray,
-        sampleRate: Int,
-        token: Int
-    ) {
+    private fun playSamples(samples: FloatArray, sampleRate: Int, token: Int) {
         var track: AudioTrack? = null
-
         try {
-            if (token != generation.get()) {
-                return
-            }
+            if (token != generation.get()) return
 
             val attributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -438,87 +443,45 @@ class TextToSpeechManager(context: Context) {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
 
-            // В режиме MODE_STATIC состояние 2 (NO_STATIC_DATA) нормально до записи данных.
-            // Ошибка только если состояние 0 (UNINITIALIZED).
-            if (track.state == AudioTrack.STATE_UNINITIALIZED) {
-                Log.e(TAG, "AudioTrack не инициализирован")
-                saveTtsLog("AudioTrack не инициализирован (state=${track.state})")
-                return
-            }
+            if (track.state == AudioTrack.STATE_UNINITIALIZED) return
 
             currentTrack = track
+            if (token != generation.get()) return
 
-            if (token != generation.get()) {
-                return
-            }
-
-            val written = track.write(
-                samples,
-                0,
-                samples.size,
-                AudioTrack.WRITE_BLOCKING
-            )
-
-            if (written < 0) {
-                Log.e(TAG, "Ошибка записи AudioTrack: $written")
-                saveTtsLog("Ошибка записи AudioTrack: $written")
-                return
-            }
-
-            if (written != samples.size) {
-                Log.e(TAG, "Записано $written из ${samples.size} samples")
-                saveTtsLog("Записано $written из ${samples.size} samples")
-                return
-            }
+            val written = track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+            if (written != samples.size) return
 
             track.play()
-            saveTtsLog("AudioTrack запущен")
 
             val durationMs = samples.size * 1000L / sampleRate
             val timeoutMs = durationMs + 2000L
             val startTime = System.currentTimeMillis()
 
             while (token == generation.get()) {
-                val playedFrames = track.playbackHeadPosition
-                if (playedFrames >= samples.size) {
-                    break
-                }
-
-                if (System.currentTimeMillis() - startTime > timeoutMs) {
-                    Log.e(TAG, "Таймаут воспроизведения AudioTrack")
-                    saveTtsLog("Таймаут воспроизведения AudioTrack")
-                    break
-                }
-
+                if (track.playbackHeadPosition >= samples.size) break
+                if (System.currentTimeMillis() - startTime > timeoutMs) break
                 Thread.sleep(20)
             }
-
-            Log.i(TAG, "Воспроизведение завершено")
-            saveTtsLog("Воспроизведение завершено")
         } catch (e: Throwable) {
             Log.e(TAG, "Ошибка AudioTrack", e)
-            saveTtsLog("Ошибка AudioTrack: ${e.message}", e)
         } finally {
             try {
                 track?.let {
-                    if (it.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                        it.stop()
-                    }
+                    if (it.playState == AudioTrack.PLAYSTATE_PLAYING) it.stop()
                     it.release()
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Ошибка освобождения AudioTrack", e)
+            } catch (_: Exception) {
             }
-
-            if (currentTrack === track) {
-                currentTrack = null
-            }
+            if (currentTrack === track) currentTrack = null
         }
     }
 
     fun stop() {
         generation.incrementAndGet()
-
+        try {
+            rhTts?.stop()
+        } catch (_: Exception) {
+        }
         try {
             currentTrack?.let {
                 it.pause()
@@ -526,10 +489,8 @@ class TextToSpeechManager(context: Context) {
                 it.stop()
                 it.release()
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка остановки звука", e)
+        } catch (_: Exception) {
         }
-
         currentTrack = null
         abandonAudioFocus()
     }
@@ -537,13 +498,16 @@ class TextToSpeechManager(context: Context) {
     fun shutdown() {
         stop()
         executor.shutdownNow()
-
+        try {
+            rhTts?.shutdown()
+        } catch (_: Exception) {
+        }
+        rhTts = null
+        rhReady = false
         try {
             tts?.release()
-        } catch (e: Exception) {
-            Log.e(TAG, "Ошибка освобождения Sherpa", e)
+        } catch (_: Exception) {
         }
-
         tts = null
         ready = false
     }
