@@ -11,11 +11,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/**
- * Напоминания по времени: «напомни через десять минут позвонить маме»,
- * «напомни завтра в девять утра про встречу», «какие у меня напоминания», «удали напоминания».
- * Сработавшее напоминание приходит уведомлением, и Атлас говорит его вслух, если он запущен.
- */
 object Reminders {
 
     const val ACTION_FIRE = "com.user.jarvis.REMINDER_FIRE"
@@ -31,7 +26,7 @@ object Reminders {
     )
 
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
-        val l = lower.trim()
+        val l = lower.trim().replace('ё', 'е')
 
         if (l.contains("напоминани")) {
             val delete = Regex("(удали|очисти|отмени|сотри)").containsMatchIn(l)
@@ -43,14 +38,13 @@ object Reminders {
         val m = Regex("^(?:поставь напоминание|напомни|напомнить)\\s*(.*)$").find(l) ?: return null
         val rest = m.groupValues[1].trim()
 
-        // «напомни что я говорил про…» отдаём долговременной памяти
-        val firstWord = rest.split(" ").firstOrNull { it != "мне" && it != "пожалуйста" } ?: return null
+        val firstWord = rest.split(Regex("\\s+")).firstOrNull { it != "мне" && it != "пожалуйста" } ?: return null
         val timeStarters = setOf("через", "в", "завтра", "послезавтра", "сегодня")
         if (firstWord !in timeStarters) return null
 
         val parsed = parse(rest)
-            ?: return if (rude) "Время не понял. Скажи: через десять минут или в шесть вечера."
-            else "Не понял время, сэр. Скажите, например: напомни через десять минут позвонить маме."
+            ?: return if (rude) "Время не понял. Скажи: через десять минут или через 13 дней в 7 утра."
+            else "Не понял время, сэр. Скажите, например: напомни через десять минут позвонить маме или через 13 дней в 7 утра про свадьбу."
 
         val item = Item(newId(), parsed.at, parsed.text.ifBlank { "напоминание" })
         add(context, item)
@@ -59,8 +53,63 @@ object Reminders {
         else "Хорошо, напомню ${whenText(item.at)}, сэр: ${item.text}."
     }
 
-    // ---------- Разбор фразы ----------
+    private fun parseClockAt(tokens: List<String>, startIdx: Int): Triple<Int, Int, Int>? {
+        var j = startIdx
+        val tk = tokens.getOrNull(j) ?: return null
+        val hour: Int
+        var minute = 0
 
+        val clock = Regex("^(\\d{1,2})[:.](\\d{2})$").find(tk)
+        if (clock != null) {
+            hour = clock.groupValues[1].toInt()
+            minute = clock.groupValues[2].toInt()
+            j++
+        } else {
+            val h = RuNumbers.read(tokens, j) ?: return null
+            hour = h.first
+            j = h.second
+            if (tokens.getOrNull(j)?.startsWith("час") == true) j++
+            val nt = tokens.getOrNull(j)
+            if (nt == "ноль" || nt == "нуль") {
+                val u = RuNumbers.read(tokens, j + 1)
+                if (u != null && u.first in 0..9) {
+                    minute = u.first
+                    j = u.second
+                } else {
+                    j += 1
+                }
+            } else if (nt != null && nt !in setOf("утра", "дня", "вечера", "ночи")) {
+                val mm = RuNumbers.read(tokens, j)
+                if (mm != null && mm.first in 0..59) {
+                    minute = mm.first
+                    j = mm.second
+                }
+            }
+            if (tokens.getOrNull(j)?.startsWith("минут") == true) j++
+        }
+
+        var adjustedHour = hour
+        when (tokens.getOrNull(j)) {
+            "вечера" -> {
+                if (adjustedHour in 1..11) adjustedHour += 12
+                j++
+            }
+            "дня" -> {
+                if (adjustedHour in 1..6) adjustedHour += 12
+                j++
+            }
+            "ночи" -> {
+                if (adjustedHour == 12) adjustedHour = 0
+                j++
+            }
+            "утра" -> {
+                if (adjustedHour == 12) adjustedHour = 0
+                j++
+            }
+        }
+        if (adjustedHour !in 0..23 || minute !in 0..59) return null
+        return Triple(adjustedHour, minute, j)
+    }
     private fun parse(rest: String): Parsed? {
         val tokens = rest.replace(",", " ").split(Regex("\\s+")).filter { it.isNotEmpty() }.toMutableList()
         while (tokens.isNotEmpty() && (tokens[0] == "мне" || tokens[0] == "пожалуйста")) tokens.removeAt(0)
@@ -72,33 +121,64 @@ object Reminders {
 
         if (tokens[0] == "через") {
             val t = tokens.getOrNull(1) ?: return null
-            var ms = 0L
+            val cal = Calendar.getInstance().apply { timeInMillis = now }
+            var isDayStep = false
             idx = 2
+
             when {
-                t == "полчаса" -> ms = 30 * 60_000L
+                t == "полчаса" -> cal.add(Calendar.MINUTE, 30)
                 t == "полтора" -> {
-                    ms = 90 * 60_000L
+                    cal.add(Calendar.MINUTE, 90)
                     idx = if (tokens.getOrNull(2)?.startsWith("час") == true) 3 else 2
                 }
-                t.startsWith("минут") -> ms = 60_000L
-                t == "час" -> ms = 3_600_000L
-                t.startsWith("секунд") -> ms = 1000L
+                t.startsWith("минут") -> cal.add(Calendar.MINUTE, 1)
+                t == "час" -> cal.add(Calendar.HOUR_OF_DAY, 1)
+                t.startsWith("секунд") -> cal.add(Calendar.SECOND, 1)
+                t == "день" || t == "сутки" -> {
+                    cal.add(Calendar.DAY_OF_MONTH, 1)
+                    isDayStep = true
+                }
+                t.startsWith("недел") -> {
+                    cal.add(Calendar.DAY_OF_MONTH, 7)
+                    isDayStep = true
+                }
                 else -> {
                     val num = RuNumbers.read(tokens, 1) ?: return null
                     val unit = tokens.getOrNull(num.second) ?: return null
-                    val mult = when {
-                        unit.startsWith("секунд") -> 1000L
-                        unit.startsWith("минут") -> 60_000L
-                        unit.startsWith("час") -> 3_600_000L
-                        unit.startsWith("дн") || unit.startsWith("ден") -> 86_400_000L
+                    when {
+                        unit.startsWith("секунд") -> cal.add(Calendar.SECOND, num.first)
+                        unit.startsWith("минут") -> cal.add(Calendar.MINUTE, num.first)
+                        unit.startsWith("час") -> cal.add(Calendar.HOUR_OF_DAY, num.first)
+                        unit.startsWith("дн") || unit.startsWith("ден") || unit.startsWith("сут") -> {
+                            cal.add(Calendar.DAY_OF_MONTH, num.first)
+                            isDayStep = true
+                        }
+                        unit.startsWith("недел") -> {
+                            cal.add(Calendar.DAY_OF_MONTH, num.first * 7)
+                            isDayStep = true
+                        }
                         else -> return null
                     }
-                    ms = num.first * mult
                     idx = num.second + 1
                 }
             }
-            if (ms <= 0L) return null
-            at = now + ms
+
+            if (tokens.getOrNull(idx) == "в") {
+                val parsedClock = parseClockAt(tokens, idx + 1)
+                if (parsedClock != null) {
+                    cal.set(Calendar.HOUR_OF_DAY, parsedClock.first)
+                    cal.set(Calendar.MINUTE, parsedClock.second)
+                    cal.set(Calendar.SECOND, 0)
+                    cal.set(Calendar.MILLISECOND, 0)
+                    idx = parsedClock.third
+                }
+            } else if (isDayStep) {
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+            }
+
+            if (cal.timeInMillis <= now) return null
+            at = cal.timeInMillis
         } else {
             var dayOffset = 0
             var explicitToday = false
@@ -109,57 +189,17 @@ object Reminders {
                 "сегодня" -> { explicitToday = true; j = 1 }
             }
             if (tokens.getOrNull(j) != "в") return null
-            j++
-
-            var hour: Int
-            var minute = 0
-            val tk = tokens.getOrNull(j) ?: return null
-            val clock = Regex("^(\\d{1,2})[:.](\\d{2})$").find(tk)
-            if (clock != null) {
-                hour = clock.groupValues[1].toInt()
-                minute = clock.groupValues[2].toInt()
-                j++
-            } else {
-                val h = RuNumbers.read(tokens, j) ?: return null
-                hour = h.first
-                j = h.second
-                if (tokens.getOrNull(j)?.startsWith("час") == true) j++
-                val nt = tokens.getOrNull(j)
-                if (nt == "ноль" || nt == "нуль") {
-                    val u = RuNumbers.read(tokens, j + 1)
-                    if (u != null && u.first in 0..9) {
-                        minute = u.first
-                        j = u.second
-                    } else {
-                        j += 1
-                    }
-                } else if (nt != null) {
-                    val mm = RuNumbers.read(tokens, j)
-                    if (mm != null && mm.first in 0..59) {
-                        minute = mm.first
-                        j = mm.second
-                    }
-                }
-                if (tokens.getOrNull(j)?.startsWith("минут") == true) j++
-            }
-
-            when (tokens.getOrNull(j)) {
-                "вечера" -> { if (hour in 1..11) hour += 12; j++ }
-                "дня" -> { if (hour in 1..6) hour += 12; j++ }
-                "ночи" -> { if (hour == 12) hour = 0; j++ }
-                "утра" -> j++
-            }
-            if (hour !in 0..23 || minute !in 0..59) return null
+            val parsedClock = parseClockAt(tokens, j + 1) ?: return null
 
             val c = Calendar.getInstance()
-            c.set(Calendar.HOUR_OF_DAY, hour)
-            c.set(Calendar.MINUTE, minute)
+            c.set(Calendar.HOUR_OF_DAY, parsedClock.first)
+            c.set(Calendar.MINUTE, parsedClock.second)
             c.set(Calendar.SECOND, 0)
             c.set(Calendar.MILLISECOND, 0)
             c.add(Calendar.DAY_OF_MONTH, dayOffset)
             if (c.timeInMillis <= now && dayOffset == 0 && !explicitToday) c.add(Calendar.DAY_OF_MONTH, 1)
             at = c.timeInMillis
-            idx = j
+            idx = parsedClock.third
         }
 
         val textTokens = tokens.drop(idx).toMutableList()
@@ -200,8 +240,6 @@ object Reminders {
             else -> many
         }
     }
-
-    // ---------- Хранение ----------
 
     private fun newId(): Int = (System.nanoTime() % 1_000_000_000L).toInt().let { if (it < 0) -it else it }
 
@@ -257,7 +295,6 @@ object Reminders {
         }
     }
 
-    /** После перезагрузки телефона ставим будильники заново. */
     fun rescheduleAll(context: Context) {
         val now = System.currentTimeMillis()
         val items = load(context)
