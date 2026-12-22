@@ -6,27 +6,40 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
 
 /**
- * Управление музыкой через медиакнопки: работает с любым плеером (Spotify, Яндекс Музыка, YouTube Music, ...).
- * «включи музыку», «пауза», «следующая песня», «предыдущая песня», «включи песню …».
+ * Управление музыкой: сначала пробуждает активный или установленный плеер через
+ * INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH / пакет плеера, затем дожимает KEYCODE_MEDIA_PLAY.
  */
 object MusicControl {
 
     private val handler = Handler(Looper.getMainLooper())
 
+    private val knownPlayers = listOf(
+        "ru.yandex.music",
+        "com.spotify.music",
+        "com.vkontakte.android",
+        "com.google.android.apps.youtube.music",
+        "com.sec.android.app.music",
+        "com.miui.player",
+        "com.apple.android.music",
+        "org.videolan.vlc",
+        "com.aimp.player"
+    )
+
     fun sendKey(context: Context, keyCode: Int) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        val now = SystemClock.uptimeMillis()
+        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
-        val l = lower.trim()
+        val l = lower.trim().replace('ё', 'е')
 
-        // Конкретная песня: «включи песню кино группа крови»
         val song = Regex("^(?:включи|поставь|запусти|найди и включи|играй)\\s+(?:песню|трек|композицию)\\s+(.+)$").find(l)
         if (song != null) return playSong(context, song.groupValues[1].trim(), rude)
 
@@ -69,32 +82,78 @@ object MusicControl {
 
     private fun play(context: Context, rude: Boolean): String {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val pm = context.packageManager
+
+        // 1. Если сессия уже жива в памяти — сразу запускаем воспроизведение
         sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY)
 
-        // Если через пару секунд ничего не играет, открываем музыкальное приложение и пробуем ещё раз
         handler.postDelayed({
-            if (!am.isMusicActive) {
+            if (am.isMusicActive) return@postDelayed
+
+            // 2. Будим конкретный установленный плеер напрямую
+            val playerPkg = knownPlayers.firstOrNull { pm.getLaunchIntentForPackage(it) != null }
+            if (playerPkg != null) {
                 try {
-                    val i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(i)
-                    handler.postDelayed({ sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY) }, 2500L)
+                    val mediaStart = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                        setPackage(playerPkg)
+                        putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                        putExtra(SearchManager.QUERY, "")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (mediaStart.resolveActivity(pm) != null) {
+                        context.startActivity(mediaStart)
+                    } else {
+                        pm.getLaunchIntentForPackage(playerPkg)?.let { launch ->
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(launch)
+                        }
+                    }
+                    handler.postDelayed({
+                        if (!am.isMusicActive) sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+                    }, 900L)
+                    handler.postDelayed({
+                        if (!am.isMusicActive) sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+                    }, 2200L)
+                    return@postDelayed
                 } catch (e: Throwable) {
-                    CrashLogger.log("ОШИБКА ОТКРЫТИЯ МУЗЫКАЛЬНОГО ПРИЛОЖЕНИЯ", e)
+                    CrashLogger.log("ОШИБКА ПРЯМОГО ЗАПУСКА ПЛЕЕРА", e)
                 }
             }
-        }, 1800L)
+
+            // 3. Общий системный запрос на воспроизведение
+            try {
+                val searchPlay = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                    putExtra(SearchManager.QUERY, "")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (searchPlay.resolveActivity(pm) != null) {
+                    context.startActivity(searchPlay)
+                } else {
+                    val fallback = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(fallback)
+                }
+                handler.postDelayed({
+                    if (!am.isMusicActive) sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+                }, 1400L)
+            } catch (e: Throwable) {
+                CrashLogger.log("ОШИБКА ОТКРЫТИЯ МУЗЫКАЛЬНОГО ПРИЛОЖЕНИЯ", e)
+            }
+        }, 450L)
 
         return if (rude) "Врубаю музыку." else "Включаю музыку, сэр."
     }
 
     private fun playSong(context: Context, query: String, rude: Boolean): String {
         return try {
-            val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-            i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-            i.putExtra(SearchManager.QUERY, query)
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                putExtra(SearchManager.QUERY, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             context.startActivity(i)
+            handler.postDelayed({ sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY) }, 1200L)
             if (rude) "Ищу «$query»." else "Ищу «$query», сэр."
         } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА ПОИСКА ПЕСНИ", e)
