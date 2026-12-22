@@ -22,7 +22,7 @@ jobs:
       - name: Download official sherpa-onnx.aar
         run: |
           mkdir -p app/libs
-          curl -L -f "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.14/sherpa-onnx-1.12.14.aar" -o app/libs/sherpa-onnx.aar
+          curl -L -f "https://github.com" -o app/libs/sherpa-onnx.aar
           ls -lh app/libs/sherpa-onnx.aar
 
       - name: Download and extract Denis voice into assets
@@ -30,7 +30,7 @@ jobs:
           rm -rf app/src/main/assets/denis /tmp/denis_archive /tmp/denis_tmp
           mkdir -p app/src/main/assets/denis /tmp/denis_tmp
 
-          curl -L -f "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" -o /tmp/denis_archive
+          curl -L -f "https://github.com" -o /tmp/denis_archive
 
           if tar -xjf /tmp/denis_archive -C /tmp/denis_tmp 2>/dev/null || (bzip2 -dc /tmp/denis_archive 2>/dev/null | tar -xf - -C /tmp/denis_tmp 2>/dev/null); then
             echo "Распакован как tar.bz2"
@@ -49,6 +49,95 @@ jobs:
           cp -r "$SRC_DIR"/* app/src/main/assets/denis/
           rm -f app/src/main/assets/denis/.gitkeep
           ls -la app/src/main/assets/denis
+
+      - name: Download all RHVoice Russian voices into assets
+        run: |
+          set -e
+          rm -rf app/src/main/assets/rhvoice
+          mkdir -p app/src/main/assets/rhvoice/languages app/src/main/assets/rhvoice/voices
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import tempfile
+          import urllib.request
+          import zipfile
+
+          index_urls = [
+              "https://githubusercontent.com",
+              "https://githubusercontent.com",
+          ]
+
+          data = None
+          last_err = None
+          for url in index_urls:
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "AtlasBuild/1.0"})
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  break
+              except Exception as err:
+                  last_err = err
+
+          if data is None:
+              raise RuntimeError(f"Не удалось загрузить packages.json RHVoice: {last_err}")
+
+          def fetch_zip(url, dest_dir):
+              os.makedirs(dest_dir, exist_ok=True)
+              with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+                  tmp_path = tmp.name
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "AtlasBuild/1.0"})
+                  with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_path, "wb") as out:
+                      out.write(resp.read())
+                  with zipfile.ZipFile(tmp_path, "r") as zf:
+                      zf.extractall(dest_dir)
+              finally:
+                  if os.path.exists(tmp_path):
+                      os.remove(tmp_path)
+
+          def safe_name(name):
+              cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip().lower()).strip("_")
+              return cleaned or "voice"
+
+          ru_lang = None
+          for lang in data.get("languages", []):
+              code = str(lang.get("code", "")).lower()
+              name = str(lang.get("name", "")).lower()
+              if code in ("ru", "rus") or name == "russian":
+                  ru_lang = lang
+                  break
+
+          if ru_lang is None:
+              raise RuntimeError("Русский пакет не найден в индексе RHVoice")
+
+          lang_url = ru_lang.get("dataUrl") or ru_lang.get("url")
+          if not lang_url:
+              raise RuntimeError("У русского пакета RHVoice отсутствует ссылка на архив")
+
+          print("Language:", lang_url)
+          fetch_zip(lang_url, "app/src/main/assets/rhvoice/languages/Russian")
+
+          voices = ru_lang.get("voices", [])
+          downloaded = []
+          for voice in voices:
+              v_name = str(voice.get("name", "")).strip()
+              v_url = voice.get("dataUrl") or voice.get("url")
+              if not v_name or not v_url:
+                  continue
+              folder = safe_name(v_name)
+              print(f"Voice {v_name}: {v_url}")
+              fetch_zip(v_url, os.path.join("app/src/main/assets/rhvoice/voices", folder))
+              downloaded.append(folder)
+
+          if not downloaded:
+              raise RuntimeError("Не удалось скачать ни одного русского голоса RHVoice")
+
+          with open("app/src/main/assets/rhvoice/voices_list.txt", "w", encoding="utf-8") as fh:
+              fh.write("\n".join(downloaded) + "\n")
+          print("Downloaded voices:", ", ".join(downloaded))
+          PY
+          ls -la app/src/main/assets/rhvoice/voices
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
