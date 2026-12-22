@@ -211,7 +211,7 @@ class MainActivity : AppCompatActivity() {
 
             JarvisCore.onChatReply = { reply ->
                 runOnUiThread {
-                    // пока Джарвис отвечает, сфера «говорит»
+                    // пока Атлас отвечает, сфера «говорит»
                     thinkingUntil = 0L
                     speakingUntil = System.currentTimeMillis() +
                         (400L + reply.length * 65L).coerceAtMost(9000L)
@@ -353,7 +353,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // По тексту статуса понимаем, что Джарвис сейчас делает
+    // По тексту статуса понимаем, что Атлас сейчас делает
     private fun noteStatus(text: String) {
         val l = text.lowercase()
         val now = System.currentTimeMillis()
@@ -429,7 +429,7 @@ class MainActivity : AppCompatActivity() {
             voice?.cancel()
 
             isListening = false
-            statusText?.text = "Джарвис готов"
+            statusText?.text = "Атлас готов"
             resumeBackgroundIfNeeded()
             return
         }
@@ -540,7 +540,7 @@ class MainActivity : AppCompatActivity() {
         if (System.currentTimeMillis() < hintLockUntil) return
 
         hintText?.text = if (backgroundModeOn) {
-            "Скажи: Джарвис, открой ватсап"
+            "Скажи: Атлас, открой ватсап"
         } else {
             "Нажми на шар, чтобы говорить"
         }
@@ -923,7 +923,7 @@ class MainActivity : AppCompatActivity() {
         handleWidgetIntent(intent)
     }
 
-    /** Нажатие на виджет: открываем Джарвиса и сразу слушаем. */
+    /** Нажатие на виджет: открываем Атласа и сразу слушаем. */
     private fun handleWidgetIntent(intent: Intent?) {
         if (intent?.getBooleanExtra("jarvis_listen", false) != true) return
         intent.removeExtra("jarvis_listen")
