@@ -52,7 +52,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        // ---- Слово «Джарвис» ----
+        // ---- Слово «Атлас» ----
         switchWakeWord.setOnCheckedChangeListener { _, isChecked ->
             if (updating) return@setOnCheckedChangeListener
             JarvisSettings.setWakeWordEnabled(this, isChecked)
@@ -75,7 +75,7 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 Toast.makeText(
                     this,
-                    "Теперь я слушаю слово «Джарвис» в фоне.",
+                    "Теперь я слушаю слово «Атлас» в фоне.",
                     Toast.LENGTH_SHORT
                 ).show()
             } else {
