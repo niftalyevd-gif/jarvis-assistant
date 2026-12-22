@@ -58,6 +58,26 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         fun isRunning(): Boolean = instance != null
 
+        /** Нажимает по очереди элементы, чья подпись содержит любое слово шага. */
+        fun clickSequence(steps: List<List<String>>, onDone: (Boolean) -> Unit) {
+            val svc = instance
+            if (svc == null) {
+                onDone(false)
+                return
+            }
+            svc.beginSeq(steps, onDone)
+        }
+
+        /** Выключает будильники в приложении «Часы»: все или только с нужным временем. Возвращает, сколько выключено (-1: службы нет). */
+        fun switchOffAlarms(timeText: String?, onDone: (Int) -> Unit) {
+            val svc = instance
+            if (svc == null) {
+                onDone(-1)
+                return
+            }
+            svc.beginAlarmOff(timeText, onDone)
+        }
+
         fun startTask(task: MessageTask) {
             instance?.begin(task)
         }
@@ -118,6 +138,156 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+
+    // ---------- Нажатия по подписям ----------
+
+    private class SeqTask(val steps: List<List<String>>) {
+        var index = 0
+        var lastAt = 0L
+        val deadline: Long = System.currentTimeMillis() + 9000L + 5000L * steps.size
+    }
+
+    private var seqTask: SeqTask? = null
+    private var seqCallback: ((Boolean) -> Unit)? = null
+
+    private val seqPoller = object : Runnable {
+        override fun run() {
+            val t = seqTask ?: return
+            if (System.currentTimeMillis() > t.deadline) {
+                finishSeq(false)
+                return
+            }
+            try {
+                stepSeq(t)
+            } catch (e: Throwable) {
+                CrashLogger.log("ОШИБКА НАЖАТИЯ ПО ПОДПИСИ", e)
+            }
+            if (seqTask != null) handler.postDelayed(this, 500L)
+        }
+    }
+
+    private fun beginSeq(steps: List<List<String>>, onDone: (Boolean) -> Unit) {
+        handler.post {
+            seqTask = SeqTask(steps)
+            seqCallback = onDone
+            handler.removeCallbacks(seqPoller)
+            handler.postDelayed(seqPoller, 700L)
+        }
+    }
+
+    private fun finishSeq(ok: Boolean) {
+        seqTask = null
+        handler.removeCallbacks(seqPoller)
+        val cb = seqCallback
+        seqCallback = null
+        cb?.invoke(ok)
+    }
+
+    private fun stepSeq(t: SeqTask) {
+        val now = System.currentTimeMillis()
+        if (now - t.lastAt < 700L) return
+        val root = rootInActiveWindow ?: return
+        val all = ArrayList<AccessibilityNodeInfo>()
+        collect(root, all)
+        val labels = t.steps[t.index]
+        val node = all.firstOrNull { n ->
+            if (!n.isVisibleToUser) return@firstOrNull false
+            val full = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).lowercase()
+            labels.any { l -> full.contains(l) }
+        } ?: return
+        if (click(node)) {
+            t.index++
+            t.lastAt = now
+            if (t.index >= t.steps.size) finishSeq(true)
+        }
+    }
+
+    // ---------- Выключение будильников ----------
+
+    private class AlarmOffTask(val time: String?) {
+        val deadline: Long = System.currentTimeMillis() + 10000L
+        val startedAt: Long = System.currentTimeMillis()
+        var clicked = 0
+        var quietPolls = 0
+    }
+
+    private var alarmTask: AlarmOffTask? = null
+    private var alarmCallback: ((Int) -> Unit)? = null
+
+    private val alarmPoller = object : Runnable {
+        override fun run() {
+            val t = alarmTask ?: return
+            val now = System.currentTimeMillis()
+            if (now > t.deadline) {
+                finishAlarmOff()
+                return
+            }
+            try {
+                val root = rootInActiveWindow
+                if (root != null && now - t.startedAt > 1500L) {
+                    val all = ArrayList<AccessibilityNodeInfo>()
+                    collect(root, all)
+                    val switches = all.filter { n ->
+                        n.isVisibleToUser && n.isChecked &&
+                            (n.isCheckable || n.className?.toString()?.contains("Switch") == true)
+                    }.filter { n -> t.time == null || rowText(n).contains(t.time) }
+                    if (switches.isEmpty()) {
+                        t.quietPolls++
+                        if (t.quietPolls >= 2) {
+                            finishAlarmOff()
+                            return
+                        }
+                    } else {
+                        t.quietPolls = 0
+                        for (sw in switches) if (click(sw)) t.clicked++
+                    }
+                }
+            } catch (e: Throwable) {
+                CrashLogger.log("ОШИБКА ВЫКЛЮЧЕНИЯ БУДИЛЬНИКОВ", e)
+            }
+            if (alarmTask != null) handler.postDelayed(this, 700L)
+        }
+    }
+
+    /** Текст строки списка, в которой лежит переключатель (поднимаемся на несколько уровней). */
+    private fun rowText(node: AccessibilityNodeInfo): String {
+        var cur: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cur != null && depth < 5) {
+            val parent = cur.parent ?: break
+            val sb = StringBuilder()
+            val list = ArrayList<AccessibilityNodeInfo>()
+            collect(parent, list)
+            for (n in list) {
+                n.text?.let { sb.append(it).append(' ') }
+                n.contentDescription?.let { sb.append(it).append(' ') }
+            }
+            val text = sb.toString()
+            if (Regex("\\d{1,2}[:.]\\d{2}").containsMatchIn(text)) return text.replace('.', ':')
+            cur = parent
+            depth++
+        }
+        return ""
+    }
+
+    private fun beginAlarmOff(time: String?, onDone: (Int) -> Unit) {
+        handler.post {
+            alarmTask = AlarmOffTask(time)
+            alarmCallback = onDone
+            handler.removeCallbacks(alarmPoller)
+            handler.postDelayed(alarmPoller, 1200L)
+        }
+    }
+
+    private fun finishAlarmOff() {
+        val t = alarmTask
+        alarmTask = null
+        handler.removeCallbacks(alarmPoller)
+        handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 500L)
+        val cb = alarmCallback
+        alarmCallback = null
+        cb?.invoke(t?.clicked ?: 0)
+    }
     private var task: MessageTask? = null
 
     private val poller = object : Runnable {
