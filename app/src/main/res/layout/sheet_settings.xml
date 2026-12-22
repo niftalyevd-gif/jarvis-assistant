@@ -9,7 +9,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Настройки Джарвиса"
+        android:text="Настройки Атласа"
         android:textColor="@color/neon_cyan"
         android:textSize="18sp"
         android:textStyle="bold"
@@ -46,7 +46,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Слушать слово «Джарвис» (как Siri)"
+            android:text="Слушать слово «Атлас» (как Siri)"
             android:textColor="#FFFFFF"
             android:textSize="16sp"/>
         <Switch
