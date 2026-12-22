@@ -141,7 +141,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Слушать слово «Джарвис» (как Siri)"
+                    android:text="Слушать слово «Атлас» (как Siri)"
                     android:textColor="@color/text_white"
                     android:textSize="16sp" />
             </LinearLayout>
