@@ -300,12 +300,22 @@ object JarvisCore {
                     val baseReply = when {
                         smallTalk != null -> smallTalk
                         smallTalkKeywords.any { lower.contains(it) } -> OfflineDialogEngine.generateReply(trimmed)
-                        else -> PhraseMatrixGenerator.generate(trimmed, rudeMode)
+                        else -> unknownCommandReply(lower, rudeMode)
                     }
                     SmallTalk.remember(baseReply)
                     replyAndSpeak(combineInterrupt(interrupted, baseReply))
                 }
             }
+        }
+    }
+
+    private fun unknownCommandReply(lower: String, rude: Boolean): String {
+        val words = lower.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return if (words.size <= 1) {
+            if (rude) "Не понял. Скажи нормально." else "Не расслышал, сэр. Повторите, пожалуйста."
+        } else {
+            if (rude) "Такого я не умею. Скажи «команды», покажу, что могу."
+            else "Не понял команду, сэр. Скажите «команды», и я покажу, что умею."
         }
     }
 
@@ -397,7 +407,7 @@ object JarvisCore {
             val style = if (Personality.rudeModeEnabled) "дерзко, с сарказмом и юмором как живой собеседник" else "вежливо и живо как Атлас"
             val prompt = "Ты голосовой помощник Атлас. Ответь $style, кратко по-русски (1-2 предложения): $cleanQuery"
             val encoded = URLEncoder.encode(prompt, "UTF-8")
-            val url = "pollinations.ai"
+            val url = "https://text.pollinations.ai/" + encoded.replace("+", "%20")
             val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0")
