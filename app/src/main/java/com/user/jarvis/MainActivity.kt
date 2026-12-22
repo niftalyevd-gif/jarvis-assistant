@@ -1039,3 +1039,4 @@ class MainActivity : AppCompatActivity() {
             finishIntro()
         }
     }
+}
