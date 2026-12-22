@@ -13,7 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 
 /**
  * Читает входящие сообщения вслух в режиме «за рулём» и позволяет ответить голосом:
- * «Джарвис, ответь буду через десять минут».
+ * «Атлас, ответь буду через десять минут».
  * Работает через доступ к уведомлениям (включается в настройках Android один раз).
  */
 class JarvisNotificationListener : NotificationListenerService() {
@@ -173,7 +173,7 @@ object DrivingMode {
     fun setEnabled(context: Context, on: Boolean): String {
         if (on && !JarvisNotificationListener.isEnabled(context)) {
             JarvisNotificationListener.openAccessSettings(context)
-            return "Чтобы читать сообщения, включите доступ к уведомлениям для Джарвиса и повторите команду, сэр."
+            return "Чтобы читать сообщения, включите доступ к уведомлениям для Атласа и повторите команду, сэр."
         }
         enabled = on
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
@@ -203,7 +203,7 @@ object DrivingMode {
         ) {
             if (!JarvisNotificationListener.isEnabled(context)) {
                 JarvisNotificationListener.openAccessSettings(context)
-                return "Включите доступ к уведомлениям для Джарвиса и повторите команду, сэр."
+                return "Включите доступ к уведомлениям для Атласа и повторите команду, сэр."
             }
             val items = JarvisNotificationListener.recentMessages()
             return if (items.isEmpty()) {
