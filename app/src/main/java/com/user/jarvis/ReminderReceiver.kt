@@ -29,7 +29,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "jarvis_reminders"
         nm.createNotificationChannel(
-            NotificationChannel(channelId, "Напоминания Джарвиса", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(channelId, "Напоминания Атласа", NotificationManager.IMPORTANCE_HIGH)
         )
 
         val open = PendingIntent.getActivity(
@@ -37,7 +37,7 @@ class ReminderReceiver : BroadcastReceiver() {
         )
         val n = android.app.Notification.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("Напоминание от Джарвиса")
+            .setContentTitle("Напоминание от Атласа")
             .setContentText(text)
             .setStyle(android.app.Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
@@ -48,7 +48,7 @@ class ReminderReceiver : BroadcastReceiver() {
         } catch (_: SecurityException) {
         }
 
-        // Если Джарвис сейчас запущен, говорим вслух
+        // Если Атлас сейчас запущен, говорим вслух
         if (JarvisCore.hasVoice()) {
             JarvisCore.speakOnly("Напоминаю, сэр: $text")
             JarvisCore.postChat("Напоминание: $text")
