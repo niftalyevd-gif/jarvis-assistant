@@ -20,7 +20,7 @@ object AppCloser {
     private val allWords = setOf("все", "всё", "всю", "фоновые")
 
     fun isCloseCommand(lower: String): Boolean {
-        if (lower.contains("джарвис") || lower.contains("выключись")) return false
+        if (lower.contains("атлас") || lower.contains("выключись")) return false
         val m = verbRegex.find(lower) ?: return false
         val rest = m.groupValues[2]
         if (Regex("(таймер|будильник|заметк|чат|диалог|вкладк|дверь)").containsMatchIn(rest)) return false
@@ -75,7 +75,7 @@ object AppCloser {
         }
 
         if (pkg!! == context.packageName) {
-            return "Себя закрывать не буду, сэр. Скажите «Джарвис, выключись», если нужно меня отключить."
+            return "Себя закрывать не буду, сэр. Скажите «Атлас, выключись», если нужно меня отключить."
         }
 
         val label = try {
