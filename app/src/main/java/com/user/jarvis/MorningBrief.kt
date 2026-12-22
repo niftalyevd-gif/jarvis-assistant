@@ -68,6 +68,12 @@ object MorningBrief {
 
     private fun fetchWeather(context: Context): String? {
         try {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                PhoneActions.requestPermissions(context, listOf(android.Manifest.permission.ACCESS_COARSE_LOCATION))
+                return null
+            }
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
             val loc = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
                 ?: lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
