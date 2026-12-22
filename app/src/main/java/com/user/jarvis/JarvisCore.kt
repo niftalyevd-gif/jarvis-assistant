@@ -3,12 +3,8 @@ package com.user.jarvis
 import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,10 +26,6 @@ object JarvisCore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var permissionAsked = false
-    private var copying = false
-    private var isLoadingModel = false
-
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -44,26 +36,6 @@ object JarvisCore {
 
     private fun updateStatus(text: String) {
         mainHandler.post { onStatusUpdate?.invoke(text) }
-    }
-
-    private fun askAllFilesAccess(context: Context) {
-        if (permissionAsked) return
-        permissionAsked = true
-        try {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            try {
-                val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } catch (_: Exception) {}
-        }
-        updateStatus("Включи «Доступ ко всем файлам» и перезапусти приложение")
     }
 
     fun init(context: Context) {
@@ -78,13 +50,8 @@ object JarvisCore {
         }
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
 
+        llm = null
         updateStatus("Атлас готов")
-
-        if (ModelFileManager.modelReady(appContext)) {
-            startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
-        } else {
-            importModelFromSharedStorageAsync(appContext)
-        }
     }
 
     fun reloadVoice() {
@@ -93,51 +60,6 @@ object JarvisCore {
             tts = TextToSpeechManager(ctx)
         } else {
             tts?.reload()
-        }
-    }
-
-    private fun importModelFromSharedStorageAsync(appContext: Context) {
-        if (copying || isLoadingModel) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            askAllFilesAccess(appContext)
-            return
-        }
-        copying = true
-        scope.launch {
-            try {
-                updateStatus("Ищу модель Gemma в загрузках...")
-                val source = ModelFileManager.findInSharedStorage()
-                if (source == null) {
-                    updateStatus("Файл модели (jarvis.task) не найден в загрузках")
-                    return@launch
-                }
-                updateStatus("Копирую модель в приложение (один раз, около минуты)...")
-                if (ModelFileManager.copyIntoApp(appContext, source)) {
-                    startLlmAsync(appContext, ModelFileManager.modelFile(appContext).absolutePath)
-                } else {
-                    updateStatus("Не удалось скопировать модель (мало места?)")
-                }
-            } catch (e: Throwable) {
-                updateStatus("Ошибка копирования модели: ${e.message}")
-            } finally {
-                copying = false
-            }
-        }
-    }
-
-    private fun startLlmAsync(appContext: Context, path: String) {
-        if (isLoadingModel || llm?.isReady == true) return
-        isLoadingModel = true
-        val manager = LlmInferenceManager(appContext, path)
-        llm = manager
-        scope.launch {
-            try {
-                updateStatus("Загружаю таск (может занять время)...")
-                manager.initAsync()
-                updateStatus("Атлас готов")
-            } finally {
-                isLoadingModel = false
-            }
         }
     }
 
@@ -180,38 +102,44 @@ object JarvisCore {
     fun handleCommand(rawText: String) {
         val interrupted = rawText.startsWith("__INTERRUPTED__")
         val trimmed = normalizeCommand(rawText.removePrefix("__INTERRUPTED__").trim())
-        val lower = trimmed.lowercase()
+        val lower = trimmed.lowercase().replace('ё', 'е')
         updateStatus(trimmed)
 
-        // 1. Калькулятор
+        val readReply = appContextRef?.let { ctx ->
+            if (DrivingMode.isReadMessagesRequest(lower)) {
+                DrivingMode.tryHandle(ctx, lower, Personality.rudeModeEnabled)
+            } else null
+        }
+        if (readReply != null) {
+            reportResult(!looksFailed(readReply))
+            replyAndSpeak(combineInterrupt(interrupted, readReply))
+            return
+        }
+
         val mathReply = ArithmeticEngine.tryCalculate(trimmed)
         if (mathReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, mathReply))
             return
         }
 
-        // 1.1 Случайное число / монетка / кубик
         val randomReply = RandomTools.tryHandle(lower, Personality.rudeModeEnabled)
         if (randomReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, randomReply))
             return
         }
 
-        // 1.2 Секундомер и таймеры
         val timerReply = appContextRef?.let { TimerManager.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (timerReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, timerReply))
             return
         }
 
-        // 1.3 Режим «не слушай»
         val quietReply = appContextRef?.let { QuietMode.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (quietReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, quietReply))
             return
         }
 
-        // 1.4 Утренняя сводка
         if (MorningBrief.tryHandle(lower)) {
             val ctx = appContextRef
             if (ctx != null) {
@@ -226,7 +154,6 @@ object JarvisCore {
             return
         }
 
-        // 1.5 Напоминания
         val remindReply = appContextRef?.let { Reminders.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (remindReply != null) {
             reportResult(!looksFailed(remindReply))
@@ -234,42 +161,36 @@ object JarvisCore {
             return
         }
 
-        // 1.6 Смена цвета
         val themeReply = appContextRef?.let { ThemeVoice.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (themeReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, themeReply))
             return
         }
 
-        // 1.7 Найди телефон
         val findReply = appContextRef?.let { FindPhone.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (findReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, findReply))
             return
         }
 
-        // 1.8 Системные переключатели
         val toggleReply = appContextRef?.let { SystemToggles.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (toggleReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, toggleReply))
             return
         }
 
-        // 1.9 Камера
         val cameraReply = appContextRef?.let { CameraActions.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (cameraReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, cameraReply))
             return
         }
 
-        // 1.10 Привычки
         val habitReply = appContextRef?.let { Habits.tryHandle(it, lower, Personality.rudeModeEnabled) }
         if (habitReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, habitReply))
             return
         }
 
-        // 2. Долговременная память
         val memoryReply = MemoryManager.tryHandle(trimmed)
         if (memoryReply != null) {
             replyAndSpeak(combineInterrupt(interrupted, memoryReply))
@@ -284,9 +205,7 @@ object JarvisCore {
         }
         when {
             lower.contains("статус модели") || lower.contains("состояние модели") -> {
-                val status = llm?.lastError ?: "Модель ещё не создана"
-                val readyLabel = if (llm?.isReady == true) "готова" else "не готова"
-                replyAndSpeak("Модель $readyLabel. Статус: $status.")
+                replyAndSpeak("Локальная нейросеть отключена: работает быстрый генератор живых фраз без повторов.")
             }
 
             lower.contains("включи грубый режим") || lower.contains("будь дерзким") || lower.contains("без цензуры") -> {
@@ -370,44 +289,21 @@ object JarvisCore {
                         replyAndSpeak(wikiReply)
                     }
                 } else {
-                    updateStatus("Думаю...")
-                    scope.launch {
-                        val rudeMode = Personality.rudeModeEnabled
-                        val lowerText = trimmed.lowercase()
+                    val rudeMode = Personality.rudeModeEnabled
+                    val spacedLower = " " + lower.replace(Regex("[^а-яa-z0-9]+"), " ")
+                    val isAiRoast = listOf(
+                        "калькулятор", "тостер", "жестянк", "железяк", "консерв",
+                        "микроволновк", "пылесос", "чайник", "робот", "бот", "бездушн", "кусок кода"
+                    ).any { spacedLower.contains(" $it") }
 
-                        val spacedLower = " " + lowerText.replace(Regex("[^а-яёa-z0-9]+"), " ")
-                        val isAiRoast = listOf(
-                            "калькулятор", "тостер", "жестянк", "железяк", "консерв",
-                            "микроволновк", "пылесос", "чайник", "робот", "бот", "бездушн", "кусок кода"
-                        ).any { spacedLower.contains(" " + it) }
-
-                        val smallTalk = if (isAiRoast) null else SmallTalk.reply(trimmed, rudeMode)
-
-                        val explicitLlm = lowerText.startsWith("нейросеть ") || lowerText.startsWith("гемма ")
-                        val llmText = if (explicitLlm) {
-                            trimmed.replace(Regex("(?i)^(нейросеть|гемма)\\s+"), "").trim()
-                        } else {
-                            trimmed
-                        }
-                        val wordCount = lowerText.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
-                        val shortSmallTalk = smallTalk != null && wordCount <= 3 && !explicitLlm
-                        val llmReady = llm?.isReady == true
-
-                        fun offlineReply(): String = when {
-                            smallTalk != null -> smallTalk
-                            smallTalkKeywords.any { lowerText.contains(it) } -> OfflineDialogEngine.generateReply(trimmed)
-                            else -> PhraseMatrixGenerator.generate(llmText.ifBlank { trimmed }, rudeMode)
-                        }
-
-                        val baseReply: String = when {
-                            shortSmallTalk -> offlineReply()
-                            llmReady || explicitLlm -> llm?.reply(llmText) ?: offlineReply()
-                            else -> offlineReply()
-                        }
-
-                        SmallTalk.remember(baseReply)
-                        replyAndSpeak(combineInterrupt(interrupted, baseReply))
+                    val smallTalk = if (isAiRoast) null else SmallTalk.reply(trimmed, rudeMode)
+                    val baseReply = when {
+                        smallTalk != null -> smallTalk
+                        smallTalkKeywords.any { lower.contains(it) } -> OfflineDialogEngine.generateReply(trimmed)
+                        else -> PhraseMatrixGenerator.generate(trimmed, rudeMode)
                     }
+                    SmallTalk.remember(baseReply)
+                    replyAndSpeak(combineInterrupt(interrupted, baseReply))
                 }
             }
         }
@@ -424,7 +320,10 @@ object JarvisCore {
     )
 
     private fun normalizeCommand(text: String): String {
-        var t = text.trim().replace(Regex("(?iu)^атлас[\\s,.:!]*"), "")
+        var t = text.trim()
+            .replace(Regex("(?iu)^атлас[\\s,.:!]*"), "")
+            .replace(Regex("[.!?]+$"), "")
+            .trim()
         val m = Regex("(?iu)^(добавь|запиши|сохрани|создай|занеси|внеси)\\s+(в\\s+мои\\s+заметки|в\\s+заметки|в\\s+заметку|заметку)\\s*(.*)$").find(t)
         if (m != null) {
             t = ("запиши заметку " + m.groupValues[3].trim()).trim()
@@ -440,7 +339,7 @@ object JarvisCore {
 
             if (loc == null) return@withContext "Не могу определить координаты. Включи геолокацию."
 
-            val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
+            val url = "https://open-meteo.com{loc.latitude}&longitude=${loc.longitude}&current_weather=true"
             val request = Request.Builder().url(url).get().build()
             httpClient.newCall(request).execute().use { response ->
                 val body = response.body?.string() ?: return@withContext "Не могу получить погоду."
@@ -458,7 +357,7 @@ object JarvisCore {
     private suspend fun askWikipedia(query: String): String = withContext(Dispatchers.IO) {
         try {
             val encodedQuery = URLEncoder.encode(query, "UTF-8")
-            val url = "https://ru.wikipedia.org/api/rest_v1/page/summary/$encodedQuery"
+            val url = "https://wikipedia.org"
             val request = Request.Builder().url(url).header("User-Agent", "JarvisApp/1.0").get().build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext "Не нашёл информацию по запросу «$query»."
@@ -498,20 +397,18 @@ object JarvisCore {
             val style = if (Personality.rudeModeEnabled) "дерзко, с сарказмом и юмором как живой собеседник" else "вежливо и живо как Атлас"
             val prompt = "Ты голосовой помощник Атлас. Ответь $style, кратко по-русски (1-2 предложения): $cleanQuery"
             val encoded = URLEncoder.encode(prompt, "UTF-8")
-            val url = "https://text.pollinations.ai/$encoded"
-
+            val url = "pollinations.ai"
             val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0")
-                .get()
-                .build()
-
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0")
+            .get()
+            .build()
             httpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string()?.trim()
-                if (response.isSuccessful && !body.isNullOrBlank()) body else "Не удалось получить ответ из сети."
-            }
-        } catch (e: Exception) {
-            "Нет подключения к интернету: ${e.message}"
-        }
-    }
+            val body = response.body?.string()?.trim()
+            if (response.isSuccessful && !body.isNullOrBlank()) body else "Не удалось получить ответ из сети."
+   }
+           } catch (e: Exception) {
+                 "Нет подключения к интернету: ${e.message}"
+      }
+   }
 }
