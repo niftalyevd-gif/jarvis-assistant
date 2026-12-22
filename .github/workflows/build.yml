@@ -21,8 +21,21 @@ jobs:
 
       - name: Download official sherpa-onnx.aar
         run: |
+          set -e
           mkdir -p app/libs
-          curl -L -f "https://github.com" -o app/libs/sherpa-onnx.aar
+
+          AAR_URL=$(curl -fsSL "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest" \
+            | grep -oE '"browser_download_url":[[:space:]]*"[^"]*\.aar"' \
+            | head -n 1 \
+            | cut -d'"' -f4 || true)
+
+          if [ -n "$AAR_URL" ]; then
+            echo "Downloading: $AAR_URL"
+            curl -fSL --retry 3 "$AAR_URL" -o app/libs/sherpa-onnx.aar
+          else
+            curl -fSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar" -o app/libs/sherpa-onnx.aar
+          fi
+
           ls -lh app/libs/sherpa-onnx.aar
 
       - name: Download and extract Denis voice into assets
@@ -30,10 +43,7 @@ jobs:
           rm -rf app/src/main/assets/denis /tmp/denis_archive /tmp/denis_tmp
           mkdir -p app/src/main/assets/denis /tmp/denis_tmp
 
-          curl -fSL "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" -o /tmp/denis_archive
-          file /tmp/denis_archive
-          ls -lh /tmp/denis_archive
-
+          curl -fSL --retry 3 "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" -o /tmp/denis_archive
 
           if tar -xjf /tmp/denis_archive -C /tmp/denis_tmp 2>/dev/null || (bzip2 -dc /tmp/denis_archive 2>/dev/null | tar -xf - -C /tmp/denis_tmp 2>/dev/null); then
             echo "Распакован как tar.bz2"
@@ -54,6 +64,8 @@ jobs:
           ls -la app/src/main/assets/denis
 
       - name: Download all RHVoice Russian voices into assets
+        env:
+          RHVOICE_PACKAGES_JSON_URL: ${{ vars.RHVOICE_PACKAGES_JSON_URL }}
         run: |
           rm -rf app/src/main/assets/rhvoice
           mkdir -p app/src/main/assets/rhvoice/languages app/src/main/assets/rhvoice/voices
@@ -65,37 +77,22 @@ jobs:
           import urllib.request
           import zipfile
 
-          index_urls = [
-              u for u in [
-                  os.environ.get("RHVOICE_PACKAGES_JSON_URL", "").strip(),
-              ] if u
-          ]
-
-          if not index_urls:
+          index_url = os.environ.get("RHVOICE_PACKAGES_JSON_URL", "").strip()
+          if not index_url:
               print("RHVOICE_PACKAGES_JSON_URL не задан — пропускаю скачивание голосов RHVoice")
               raise SystemExit(0)
 
-          data = None
-          last_err = None
-          for url in index_urls:
-              try:
-                  req = urllib.request.Request(url, headers={"User-Agent": "AtlasBuild/1.0"})
-                  with urllib.request.urlopen(req, timeout=30) as resp:
-                      data = json.loads(resp.read().decode("utf-8"))
-                  break
-              except Exception as err:
-                  last_err = err
-
-          if data is None:
-              raise RuntimeError(f"Не удалось загрузить packages.json RHVoice: {last_err}")
+          req = urllib.request.Request(index_url, headers={"User-Agent": "AtlasBuild/1.0"})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              data = json.loads(resp.read().decode("utf-8"))
 
           def fetch_zip(url, dest_dir):
               os.makedirs(dest_dir, exist_ok=True)
               with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
                   tmp_path = tmp.name
               try:
-                  req = urllib.request.Request(url, headers={"User-Agent": "AtlasBuild/1.0"})
-                  with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_path, "wb") as out:
+                  r = urllib.request.Request(url, headers={"User-Agent": "AtlasBuild/1.0"})
+                  with urllib.request.urlopen(r, timeout=60) as resp, open(tmp_path, "wb") as out:
                       out.write(resp.read())
                   with zipfile.ZipFile(tmp_path, "r") as zf:
                       zf.extractall(dest_dir)
