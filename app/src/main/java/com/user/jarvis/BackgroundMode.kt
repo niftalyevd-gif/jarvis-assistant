@@ -62,7 +62,7 @@ object BackgroundMode {
                 prefs.edit().putBoolean("battery_asked", true).apply()
                 Toast.makeText(
                     activity,
-                    "Разрешите работу без ограничений, иначе система усыпит Джарвиса",
+                    "Разрешите работу без ограничений, иначе система усыпит Атласа",
                     Toast.LENGTH_LONG
                 ).show()
                 requestIgnoreBatteryOptimizations(activity)
