@@ -933,6 +933,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+        /**
      * Заставка при запуске: видео res/raw/intro.mp4.
      * Тап по экрану пропускает заставку.
      */
@@ -949,9 +950,11 @@ class MainActivity : AppCompatActivity() {
             android.R.id.content
         )
 
-        val overlay = FrameLayout(this)
-        overlay.setBackgroundColor(Color.BLACK)
-        overlay.isClickable = true
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isClickable = true
+            isFocusable = true
+        }
 
         val video = VideoView(this)
 
@@ -965,18 +968,36 @@ class MainActivity : AppCompatActivity() {
         )
 
         var finished = false
+        val introHandler = Handler(Looper.getMainLooper())
 
         fun finishIntro() {
             if (finished) return
-
             finished = true
+            introHandler.removeCallbacksAndMessages(null)
 
-            try {
-                video.stopPlayback()
-            } catch (_: Exception) {
-            }
+            overlay.animate()
+                .alpha(0f)
+                .setDuration(420L)
+                .withEndAction {
+                    try {
+                        video.stopPlayback()
+                    } catch (_: Exception) {
+                    }
+                    root.removeView(overlay)
+                }
+                .start()
+        }
 
-            root.removeView(overlay)
+        video.setOnPreparedListener { mp ->
+            mp.isLooping = false
+            mp.setVideoScalingMode(
+                android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+            )
+            video.start()
+
+            val duration = mp.duration.toLong()
+            val safeTimeout = if (duration in 1000L..30_000L) duration + 500L else 10_800L
+            introHandler.postDelayed({ finishIntro() }, safeTimeout)
         }
 
         video.setOnCompletionListener {
@@ -1009,16 +1030,12 @@ class MainActivity : AppCompatActivity() {
                         rawId
                 )
             )
-
-            video.start()
-
+            introHandler.postDelayed({ finishIntro() }, 11_000L)
         } catch (e: Exception) {
             CrashLogger.log(
                 "ОШИБКА ЗАСТАВКИ",
                 e
             )
-
             finishIntro()
         }
     }
-}
