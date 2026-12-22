@@ -1004,10 +1004,12 @@ class MainActivity : AppCompatActivity() {
             finishIntro()
         }
 
-        video.setOnErrorListener { _, _, _ ->
-            finishIntro()
-            true
+        video.setOnErrorListener { _, what, extra ->
+                 CrashLogger.log("ОШИБКА ЗАСТАВКИ", RuntimeException("what=$what extra=$extra"))
+                 finishIntro()
+                 true
         }
+
 
         overlay.setOnClickListener {
             finishIntro()
