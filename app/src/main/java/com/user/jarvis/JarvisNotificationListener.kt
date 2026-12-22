@@ -2,7 +2,6 @@ package com.user.jarvis
 
 import android.app.Notification
 import android.app.RemoteInput
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -12,9 +11,9 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
 
 /**
- * Читает входящие сообщения вслух в режиме «за рулём» и позволяет ответить голосом:
- * «Атлас, ответь буду через десять минут».
- * Работает через доступ к уведомлениям (включается в настройках Android один раз).
+ * Читает входящие сообщения вслух в режиме «за рулём» и по команде
+ * («прочитай сообщение», «прочитай сообщения», «озвучь уведомления»),
+ * а также позволяет ответить голосом: «Атлас, ответь буду через десять минут».
  */
 class JarvisNotificationListener : NotificationListenerService() {
 
@@ -46,7 +45,6 @@ class JarvisNotificationListener : NotificationListenerService() {
 
         val parsed = describe(n, pkg) ?: return
 
-        // Запоминаем, куда можно ответить (даже если режим за рулём выключен)
         val action = n.actions?.firstOrNull { a -> a.remoteInputs?.isNotEmpty() == true }
         if (action != null) {
             lastReply = ReplyTarget(parsed.first, action, System.currentTimeMillis())
@@ -67,7 +65,6 @@ class JarvisNotificationListener : NotificationListenerService() {
         JarvisCore.postChat("$who: $text")
     }
 
-    /** Возвращает (от кого, текст) для сообщений и писем, иначе null. */
     private fun describe(n: Notification, pkg: String): Pair<String, String>? {
         val extras = n.extras ?: return null
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -118,7 +115,6 @@ class JarvisNotificationListener : NotificationListenerService() {
             }
         }
 
-        /** Последние сообщения из шторки уведомлений (до трёх). */
         fun recentMessages(): List<String> {
             val svc = instance ?: return emptyList()
             return try {
@@ -138,7 +134,6 @@ class JarvisNotificationListener : NotificationListenerService() {
             }
         }
 
-        /** Отправляет ответ в последний чат, откуда пришло сообщение. */
         fun sendReply(context: Context, text: String): String? {
             val target = lastReply ?: return null
             if (System.currentTimeMillis() - target.time > 30 * 60_000L) return null
@@ -158,7 +153,7 @@ class JarvisNotificationListener : NotificationListenerService() {
     }
 }
 
-/** Команды режима «за рулём» и чтения сообщений. */
+/** Команды режима «за рулём» и чтения сообщений (устойчиво к падежам и окончаниям). */
 object DrivingMode {
 
     private const val PREFS = "jarvis_driving"
@@ -184,11 +179,19 @@ object DrivingMode {
         }
     }
 
+    fun isReadMessagesRequest(lower: String): Boolean {
+        val l = lower.trim().replace('ё', 'е').replace(Regex("[.,!?]+$"), "")
+        if (l == "что нового" || l == "есть новые сообщения" || l == "есть новое сообщение") return true
+        val hasVerb = listOf("прочита", "зачита", "озвуч", "покаж", "провер").any { it in l }
+        val hasTarget = listOf("сообщен", "смс", "sms", "уведомлен", "переписк", "письм").any { it in l }
+        return hasVerb && hasTarget
+    }
+
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
-        val l = lower.trim()
+        val l = lower.trim().replace('ё', 'е')
         load(context)
 
-        val driveWord = Regex("(за рулем|за рулём|вождения|автомобильн)")
+        val driveWord = Regex("(за рулем|вождения|автомобильн)")
         if (driveWord.containsMatchIn(l) && Regex("^(включи|запусти|активируй|поставь)").containsMatchIn(l)) {
             return setEnabled(context, true)
         }
@@ -198,9 +201,7 @@ object DrivingMode {
             return setEnabled(context, false)
         }
 
-        if (Regex("^(?:прочитай|зачитай|озвучь)\\s+(?:мои\\s+|новые\\s+)?(?:сообщения|уведомления)$").matches(l) ||
-            l == "что нового" || l == "есть новые сообщения"
-        ) {
+        if (isReadMessagesRequest(l)) {
             if (!JarvisNotificationListener.isEnabled(context)) {
                 JarvisNotificationListener.openAccessSettings(context)
                 return "Включите доступ к уведомлениям для Атласа и повторите команду, сэр."
