@@ -19,31 +19,39 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Download official sherpa-onnx.aar
+      - name: Download official sherpa-onnx from releases
         run: |
-          set -e
-          mkdir -p app/libs
+          set -euo pipefail
+          rm -rf app/libs/sherpa-onnx.aar /tmp/sherpa_dl /tmp/sherpa_extract
+          mkdir -p app/libs /tmp/sherpa_dl /tmp/sherpa_extract
 
-          AAR_URL=$(curl -fsSL "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest" \
-            | grep -oE '"browser_download_url":[[:space:]]*"[^"]*\.aar"' \
-            | head -n 1 \
-            | cut -d'"' -f4 || true)
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-android.tar.bz2" \
+            -o /tmp/sherpa_dl/sherpa.tar.bz2
 
-          if [ -n "$AAR_URL" ]; then
-            echo "Downloading: $AAR_URL"
-            curl -fSL --retry 3 "$AAR_URL" -o app/libs/sherpa-onnx.aar
+          tar -xjf /tmp/sherpa_dl/sherpa.tar.bz2 -C /tmp/sherpa_extract
+          AAR_FOUND=$(find /tmp/sherpa_extract -name "*.aar" | head -n 1 || true)
+
+          if [ -n "$AAR_FOUND" ]; then
+            cp "$AAR_FOUND" app/libs/sherpa-onnx.aar
+            echo "Copied AAR: $AAR_FOUND"
           else
-            curl -fSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar" -o app/libs/sherpa-onnx.aar
+            echo "В архиве sherpa-onnx-v2.0.3-android.tar.bz2 нет готового .aar; проверь jniLibs/Gradle-зависимость"
+            find /tmp/sherpa_extract -maxdepth 3
+            exit 1
           fi
 
           ls -lh app/libs/sherpa-onnx.aar
 
       - name: Download and extract Denis voice into assets
         run: |
+          set -euo pipefail
           rm -rf app/src/main/assets/denis /tmp/denis_archive /tmp/denis_tmp
           mkdir -p app/src/main/assets/denis /tmp/denis_tmp
 
-          curl -fSL --retry 3 "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" -o /tmp/denis_archive
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://github.com/niftalyevd-gif/jarvis-assistant/releases/download/V1.0-voice/vits-piper-ru_RU-denis-medium.tar.bz2" \
+            -o /tmp/denis_archive
 
           if tar -xjf /tmp/denis_archive -C /tmp/denis_tmp 2>/dev/null || (bzip2 -dc /tmp/denis_archive 2>/dev/null | tar -xf - -C /tmp/denis_tmp 2>/dev/null); then
             echo "Распакован как tar.bz2"
@@ -53,93 +61,82 @@ jobs:
             echo "Распакован как zip"
           else
             echo "Не удалось распаковать архив голоса"
+            file /tmp/denis_archive || true
             exit 1
           fi
 
-          INNER_DIR=$(find /tmp/denis_tmp -name "tokens.txt" -exec dirname {} \; | head -n 1)
+          INNER_DIR=$(find /tmp/denis_tmp -name "tokens.txt" -exec dirname {} \; | head -n 1 || true)
           SRC_DIR="${INNER_DIR:-/tmp/denis_tmp}"
 
-          cp -r "$SRC_DIR"/* app/src/main/assets/denis/
+          cp -r "$SRC_DIR"/. app/src/main/assets/denis/
           rm -f app/src/main/assets/denis/.gitkeep
           ls -la app/src/main/assets/denis
 
-      - name: Download all RHVoice Russian voices into assets
-        env:
-          RHVOICE_PACKAGES_JSON_URL: ${{ vars.RHVOICE_PACKAGES_JSON_URL }}
+      - name: Download RHVoice Russian male voice repos into assets
         run: |
+          set -euo pipefail
           rm -rf app/src/main/assets/rhvoice
-          mkdir -p app/src/main/assets/rhvoice/languages app/src/main/assets/rhvoice/voices
+          mkdir -p app/src/main/assets/rhvoice/voices
+
           python3 - <<'PY'
-          import json
           import os
-          import re
+          import shutil
           import tempfile
           import urllib.request
           import zipfile
 
-          index_url = os.environ.get("RHVOICE_PACKAGES_JSON_URL", "").strip()
-          if not index_url:
-              print("RHVOICE_PACKAGES_JSON_URL не задан — пропускаю скачивание голосов RHVoice")
-              raise SystemExit(0)
-
-          req = urllib.request.Request(index_url, headers={"User-Agent": "AtlasBuild/1.0"})
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              data = json.loads(resp.read().decode("utf-8"))
-
-          def fetch_zip(url, dest_dir):
-              os.makedirs(dest_dir, exist_ok=True)
-              with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-                  tmp_path = tmp.name
-              try:
-                  r = urllib.request.Request(url, headers={"User-Agent": "AtlasBuild/1.0"})
-                  with urllib.request.urlopen(r, timeout=60) as resp, open(tmp_path, "wb") as out:
-                      out.write(resp.read())
-                  with zipfile.ZipFile(tmp_path, "r") as zf:
-                      zf.extractall(dest_dir)
-              finally:
-                  if os.path.exists(tmp_path):
-                      os.remove(tmp_path)
-
-          def safe_name(name):
-              cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip().lower()).strip("_")
-              return cleaned or "voice"
-
-          ru_lang = None
-          for lang in data.get("languages", []):
-              code = str(lang.get("code", "")).lower()
-              name = str(lang.get("name", "")).lower()
-              if code in ("ru", "rus") or name == "russian":
-                  ru_lang = lang
-                  break
-
-          if ru_lang is None:
-              raise RuntimeError("Русский пакет не найден в индексе RHVoice")
-
-          lang_url = ru_lang.get("dataUrl") or ru_lang.get("url")
-          if not lang_url:
-              raise RuntimeError("У русского пакета RHVoice отсутствует ссылка на архив")
-
-          print("Language:", lang_url)
-          fetch_zip(lang_url, "app/src/main/assets/rhvoice/languages/Russian")
+          repos = [
+              ("pavel", "RHVoice/pavel-rus"),
+              ("aleksandr_hq", "RHVoice/aleksandr-hq-rus"),
+              ("seva", "RHVoice/Seva-rus"),
+          ]
 
           downloaded = []
-          for voice in ru_lang.get("voices", []):
-              v_name = str(voice.get("name", "")).strip()
-              v_url = voice.get("dataUrl") or voice.get("url")
-              if not v_name or not v_url:
-                  continue
-              folder = safe_name(v_name)
-              print(f"Voice {v_name}: {v_url}")
-              fetch_zip(v_url, os.path.join("app/src/main/assets/rhvoice/voices", folder))
-              downloaded.append(folder)
+          for folder, repo in repos:
+              dest = os.path.join("app/src/main/assets/rhvoice/voices", folder)
+              os.makedirs(dest, exist_ok=True)
+              ok = False
 
-          if not downloaded:
-              raise RuntimeError("Не удалось скачать ни одного русского голоса RHVoice")
+              for branch in ("master", "main"):
+                  url = f"https://codeload.github.com/{repo}/zip/refs/heads/{branch}"
+                  tmp_zip = None
+                  tmp_dir = tempfile.mkdtemp(prefix="rhv_")
+                  try:
+                      with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as f:
+                          tmp_zip = f.name
+                      req = urllib.request.Request(url, headers={"User-Agent": "GitHubActions/1.0"})
+                      with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_zip, "wb") as out:
+                          out.write(resp.read())
+                      with zipfile.ZipFile(tmp_zip, "r") as zf:
+                          zf.extractall(tmp_dir)
+                      roots = [d for d in os.listdir(tmp_dir) if os.path.isdir(os.path.join(tmp_dir, d))]
+                      src = os.path.join(tmp_dir, roots[0]) if roots else tmp_dir
+                      for item in os.listdir(src):
+                          s = os.path.join(src, item)
+                          t = os.path.join(dest, item)
+                          if os.path.isdir(s):
+                              shutil.copytree(s, t, dirs_exist_ok=True)
+                          else:
+                              shutil.copy2(s, t)
+                      print(f"[OK] {repo} ({branch}) -> {dest}")
+                      downloaded.append(folder)
+                      ok = True
+                      break
+                  except Exception as e:
+                      print(f"[WARN] {repo} ({branch}): {e}")
+                  finally:
+                      if tmp_zip and os.path.exists(tmp_zip):
+                          os.remove(tmp_zip)
+                      shutil.rmtree(tmp_dir, ignore_errors=True)
+
+              if not ok:
+                  shutil.rmtree(dest, ignore_errors=True)
 
           with open("app/src/main/assets/rhvoice/voices_list.txt", "w", encoding="utf-8") as fh:
-              fh.write("\n".join(downloaded) + "\n")
-          print("Downloaded voices:", ", ".join(downloaded))
+              fh.write("\n".join(downloaded) + ("\n" if downloaded else ""))
+          print("Downloaded male voices:", ", ".join(downloaded) if downloaded else "none")
           PY
+
           ls -la app/src/main/assets/rhvoice/voices
 
       - name: Build Debug APK
