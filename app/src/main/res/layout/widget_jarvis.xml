@@ -27,7 +27,7 @@
             android:id="@+id/widgetTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Джарвис"
+            android:text="Атлас"
             android:textColor="#E8FFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
