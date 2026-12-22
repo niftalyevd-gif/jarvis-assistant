@@ -19,29 +19,28 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Download official sherpa-onnx from releases
+      - name: Download official sherpa-onnx jniLibs from releases
         run: |
           set -euo pipefail
-          rm -rf app/libs/sherpa-onnx.aar /tmp/sherpa_dl /tmp/sherpa_extract
-          mkdir -p app/libs /tmp/sherpa_dl /tmp/sherpa_extract
+          rm -rf app/src/main/jniLibs /tmp/sherpa_dl /tmp/sherpa_extract
+          mkdir -p app/src/main/jniLibs /tmp/sherpa_dl /tmp/sherpa_extract
 
           curl -fSL --retry 3 --retry-delay 2 \
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-android.tar.bz2" \
             -o /tmp/sherpa_dl/sherpa.tar.bz2
 
           tar -xjf /tmp/sherpa_dl/sherpa.tar.bz2 -C /tmp/sherpa_extract
-          AAR_FOUND=$(find /tmp/sherpa_extract -name "*.aar" | head -n 1 || true)
 
-          if [ -n "$AAR_FOUND" ]; then
-            cp "$AAR_FOUND" app/libs/sherpa-onnx.aar
-            echo "Copied AAR: $AAR_FOUND"
-          else
-            echo "В архиве sherpa-onnx-v2.0.3-android.tar.bz2 нет готового .aar; проверь jniLibs/Gradle-зависимость"
+          JNI_SRC=$(find /tmp/sherpa_extract -type d -name "jniLibs" | head -n 1 || true)
+          if [ -z "$JNI_SRC" ]; then
+            echo "Не найдена папка jniLibs в архиве"
             find /tmp/sherpa_extract -maxdepth 3
             exit 1
           fi
 
-          ls -lh app/libs/sherpa-onnx.aar
+          cp -r "$JNI_SRC"/. app/src/main/jniLibs/
+          find app/src/main/jniLibs -name "README.md" -delete
+          find app/src/main/jniLibs -maxdepth 3 -type f
 
       - name: Download and extract Denis voice into assets
         run: |
