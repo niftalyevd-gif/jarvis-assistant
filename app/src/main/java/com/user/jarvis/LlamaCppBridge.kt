@@ -28,11 +28,12 @@ object LlamaCppBridge {
 
     external fun nativeGenerate(
         handle: Long,
-        prompt: String,
+        system: String,
+        user: String,
         maxTokens: Int,
         temperature: Float,
         topK: Int
-    ): String
+    ): ByteArray
 
     external fun nativeFree(handle: Long)
 }
