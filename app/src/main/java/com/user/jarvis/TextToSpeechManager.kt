@@ -26,13 +26,67 @@ class TextToSpeechManager(context: Context) {
         private const val PREFS_NAME = "atlas_voice_prefs"
         private const val KEY_SELECTED_VOICE = "selected_voice"
         private const val RHVOICE_PACKAGE = "com.github.olga_yakovleva.rhvoice.android"
-        private const val RHVOICE_ASSETS_DIR = "rhvoice"
-        private const val RHVOICE_LIST_FILE = "rhvoice/voices_list.txt"
         private const val VOICE_DIR_NAME = "denis"
         private const val PREFERRED_MODEL_FILE = "ru_RU-denis-medium.onnx"
         private const val FALLBACK_MODEL_FILE = "model.onnx"
         private const val TOKENS_FILE = "tokens.txt"
         private const val DATA_DIR = "espeak-ng-data"
+        private const val KEY_CACHED_VOICES = "rh_voices"
+        private const val DEFAULT_VOICE = "vitaliy-ng"
+
+        /** Скачанные русские голоса RHVoice. */
+        private fun installedRussian(engine: TextToSpeech?): List<String> {
+            return engine?.voices.orEmpty()
+                .filter { v ->
+                    v.locale.language.startsWith("ru", ignoreCase = true) &&
+                        !v.isNetworkConnectionRequired &&
+                        v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+                }
+                .map { it.name.lowercase() }
+                .distinct()
+                .sorted()
+        }
+
+        /** Заново спрашивает у RHVoice список голосов, чтобы новые появлялись сразу. */
+        fun queryVoices(context: Context, onResult: (List<String>, String) -> Unit) {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            var engine: TextToSpeech? = null
+            var done = false
+
+            fun finish(found: List<String>) {
+                if (done) return
+                done = true
+                if (found.isNotEmpty()) prefs.edit().putStringSet(KEY_CACHED_VOICES, found.toSet()).apply()
+                val all = found + "denis"
+                val saved = prefs.getString(KEY_SELECTED_VOICE, null)
+                val current = if (saved != null && saved in all) saved
+                else all.firstOrNull { it.contains(DEFAULT_VOICE) } ?: all.first()
+                try {
+                    engine?.shutdown()
+                } catch (_: Throwable) {
+                }
+                onResult(all, current)
+            }
+
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            try {
+                app.packageManager.getPackageInfo(RHVOICE_PACKAGE, 0)
+                engine = TextToSpeech(app, { status ->
+                    handler.post {
+                        val found = try {
+                            if (status == TextToSpeech.SUCCESS) installedRussian(engine) else emptyList()
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                        finish(found)
+                    }
+                }, RHVOICE_PACKAGE)
+                handler.postDelayed({ finish(emptyList()) }, 5000L)
+            } catch (_: Throwable) {
+                finish(emptyList())
+            }
+        }
     }
 
     private val appContext = context.applicationContext
@@ -68,38 +122,30 @@ class TextToSpeechManager(context: Context) {
         CrashLogger.log("TTS: $message", error)
     }
     fun availableVoices(): List<String> {
-        val result = linkedSetOf<String>()
-        try {
-            appContext.assets.open(RHVOICE_LIST_FILE).bufferedReader().useLines { lines ->
-                lines.map { it.trim().lowercase() }
-                    .filter { it.isNotEmpty() }
-                    .forEach { result.add(it) }
-            }
-        } catch (_: Exception) {
+        val live = try {
+            if (rhReady) installedRussian(rhTts) else emptyList()
+        } catch (_: Throwable) {
+            emptyList()
         }
-        try {
-            appContext.assets.list("$RHVOICE_ASSETS_DIR/voices")
-                ?.map { it.trim().lowercase() }
-                ?.filter { it.isNotEmpty() }
-                ?.forEach { result.add(it) }
-        } catch (_: Exception) {
-        }
-        result.add("denis")
-        return result.toList()
+        if (live.isNotEmpty()) prefs.edit().putStringSet(KEY_CACHED_VOICES, live.toSet()).apply()
+        val rh = live.ifEmpty { prefs.getStringSet(KEY_CACHED_VOICES, emptySet()).orEmpty().sorted() }
+        return rh + "denis"
     }
 
     fun currentVoice(): String {
         val saved = prefs.getString(KEY_SELECTED_VOICE, null)?.trim()?.lowercase()
-        if (!saved.isNullOrEmpty()) return saved
         val voices = availableVoices()
-        return voices.firstOrNull { it != "denis" } ?: "denis"
+        if (!saved.isNullOrEmpty() && (saved in voices || voices.size == 1)) return saved
+        return voices.firstOrNull { it.contains(DEFAULT_VOICE) }
+            ?: if (voices.size > 1) voices.first() else DEFAULT_VOICE
     }
 
     fun selectVoice(voiceName: String): Boolean {
         val target = voiceName.trim().lowercase()
         if (target.isEmpty()) return false
         val all = availableVoices()
-        val matched = all.firstOrNull { it == target || it.contains(target) || target.contains(it) }
+        val matched = all.firstOrNull { it == target }
+            ?: all.firstOrNull { it.contains(target) }
             ?: return false
         prefs.edit().putString(KEY_SELECTED_VOICE, matched).apply()
         applyRhVoiceSelection(matched)
@@ -110,7 +156,6 @@ class TextToSpeechManager(context: Context) {
     fun reload() {
         initRhVoice()
         executor.execute {
-            copyRhVoiceAssetsIfNeeded()
             initEngineInternal()
         }
     }
@@ -161,12 +206,10 @@ class TextToSpeechManager(context: Context) {
         val engine = rhTts ?: return
         try {
             val voices = engine.voices ?: return
-            val target = voices.firstOrNull { v ->
-                v.locale.language.equals("ru", ignoreCase = true) &&
-                    v.name.lowercase().contains(selected.lowercase())
-            } ?: voices.firstOrNull { v ->
-                v.locale.language.equals("ru", ignoreCase = true)
-            }
+            val russian = voices.filter { it.locale.language.startsWith("ru", ignoreCase = true) }
+            val target = russian.firstOrNull { it.name.equals(selected, ignoreCase = true) }
+                ?: russian.firstOrNull { it.name.contains(selected, ignoreCase = true) }
+                ?: russian.firstOrNull()
             if (target != null) {
                 engine.voice = target
                 saveTtsLog("Назначен голос RHVoice: ${target.name}")
@@ -175,22 +218,6 @@ class TextToSpeechManager(context: Context) {
             saveTtsLog("Не удалось переключить голос RHVoice: ${e.message}", e)
         }
     }
-    private fun copyRhVoiceAssetsIfNeeded() {
-        try {
-            val items = appContext.assets.list(RHVOICE_ASSETS_DIR) ?: return
-            if (items.isEmpty()) return
-            val targetDir = File(appContext.filesDir, "rhvoice_data")
-            val marker = File(targetDir, ".copied")
-            if (marker.exists()) return
-            targetDir.deleteRecursively()
-            copyAssetPath(RHVOICE_ASSETS_DIR, targetDir)
-            marker.writeText("ok")
-            saveTtsLog("Данные RHVoice скопированы в ${targetDir.absolutePath}")
-        } catch (e: Throwable) {
-            saveTtsLog("Ошибка копирования данных RHVoice: ${e.message}", e)
-        }
-    }
-
     private fun resolveModelFileName(rootItems: Set<String>): String? {
         return when {
             rootItems.contains(PREFERRED_MODEL_FILE) -> PREFERRED_MODEL_FILE
