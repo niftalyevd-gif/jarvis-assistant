@@ -58,8 +58,88 @@ object JarvisCore {
         }
         if (appLauncher == null) appLauncher = AppLauncher(appContext)
 
-        llm = null
         updateStatus("Атлас готов")
+        loadModel()
+    }
+
+    @Volatile
+    private var modelLoading = false
+
+    @Volatile
+    private var modelState = "Модель не найдена. Положи файл .gguf в «Загрузки» и напиши «подключи модель»."
+
+    /** Ищет модель в приложении или в «Загрузках» и загружает её в фоне. */
+    private fun loadModel(announce: Boolean = false) {
+        val ctx = appContextRef ?: return
+        if (modelLoading) return
+        if (llm?.isReady == true) {
+            if (announce) replyAndSpeak("Модель уже подключена.")
+            return
+        }
+        modelLoading = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (!ModelFileManager.modelReady(ctx)) {
+                    val found = ModelFileManager.findInSharedStorage()
+                    if (found != null) {
+                        modelState = "Копирую модель ${found.name}..."
+                        updateStatus(modelState)
+                        if (!ModelFileManager.copyIntoApp(ctx, found)) {
+                            modelState = "Не удалось скопировать модель. Проверь свободное место."
+                        }
+                    }
+                }
+                if (ModelFileManager.modelReady(ctx)) {
+                    modelState = "Модель ещё загружается, подожди немного."
+                    updateStatus("Загружаю модель...")
+                    val manager = LlmInferenceManager(ctx, ModelFileManager.modelFile(ctx).absolutePath)
+                    llm = manager
+                    manager.initAsync()
+                    modelState = manager.lastError
+                }
+                updateStatus(modelState)
+                if (announce) replyAndSpeak(modelState)
+            } finally {
+                modelLoading = false
+            }
+        }
+    }
+
+    private fun connectModel() {
+        val ctx = appContextRef ?: return
+        if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager() &&
+            !ModelFileManager.modelReady(ctx)
+        ) {
+            replyAndSpeak("Разрешите доступ ко всем файлам, потом снова напишите «подключи модель».")
+            ctx.startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:${ctx.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        replyAndSpeak("Подключаю модель, это может занять пару минут.")
+        loadModel(announce = true)
+    }
+
+    private fun askModelAboutCode(text: String) {
+        val model = llm
+        if (model == null || !model.isReady) {
+            replyAndSpeak(modelState)
+            return
+        }
+        replyAndSpeak("Смотрю код, это займёт время.")
+        scope.launch {
+            val answer = model.replyCodeReview(text)
+            if (answer == null) {
+                replyAndSpeak(model.lastError)
+            } else {
+                // длинный код только в чат, вслух не читаем
+                postChat(answer)
+                speakOnly("Готово, ответ в чате.")
+            }
+        }
     }
 
     fun reloadVoice() {
@@ -112,6 +192,22 @@ object JarvisCore {
         val trimmed = normalizeCommand(rawText.removePrefix("__INTERRUPTED__").trim())
         val lower = trimmed.lowercase().replace('ё', 'е')
         updateStatus(trimmed)
+
+        if (lower == "подключи модель") {
+            connectModel()
+            return
+        }
+        if (lower == "статус модели") {
+            replyAndSpeak(if (llm?.isReady == true) "Модель загружена." else modelState)
+            return
+        }
+        // Вставленный код сразу отдаём модели, чтобы его не перехватили обычные команды
+        val looksLikeCode = trimmed.contains('\n') &&
+            listOf("{", "fun ", "import ", "implementation(").any { trimmed.contains(it) }
+        if (looksLikeCode) {
+            askModelAboutCode(trimmed)
+            return
+        }
 
         val readReply = appContextRef?.let { ctx ->
             if (DrivingMode.isReadMessagesRequest(lower)) {
@@ -263,7 +359,7 @@ object JarvisCore {
             }
 
             else -> {
-                val codeReply = CodeMentor.tryAnswer(trimmed)
+                val codeReply = if (llm?.isReady == true) null else CodeMentor.tryAnswer(trimmed)
                 if (codeReply != null) {
                     replyAndSpeak(combineInterrupt(interrupted, codeReply))
                     return
@@ -310,8 +406,18 @@ object JarvisCore {
                         smallTalkKeywords.any { lower.contains(it) } -> OfflineDialogEngine.generateReply(trimmed)
                         else -> unknownCommandReply(lower, rudeMode)
                     }
-                    SmallTalk.remember(baseReply)
-                    replyAndSpeak(combineInterrupt(interrupted, baseReply))
+                    val model = llm
+                    if (model != null && model.isReady) {
+                        updateStatus("Думаю...")
+                        scope.launch {
+                            val answer = model.reply(trimmed) ?: baseReply
+                            SmallTalk.remember(answer)
+                            replyAndSpeak(combineInterrupt(interrupted, answer))
+                        }
+                    } else {
+                        SmallTalk.remember(baseReply)
+                        replyAndSpeak(combineInterrupt(interrupted, baseReply))
+                    }
                 }
             }
         }
