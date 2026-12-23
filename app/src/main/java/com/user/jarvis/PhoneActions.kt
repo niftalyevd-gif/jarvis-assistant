@@ -205,7 +205,8 @@ object PhoneActions {
         }
 
         val contact = try {
-            findContact(context, words)
+            val match = ContactMatcher.find(context, words.map { it.lowercase() })
+            if (match != null) ContactMatch(match.name, match.number, 1) else null
         } catch (e: Exception) {
             CrashLogger.log("ОШИБКА ПОИСКА КОНТАКТА", e)
             null
