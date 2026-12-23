@@ -13,6 +13,7 @@ class LlmInferenceManager(
     private val modelPath: String
 ) {
     private var llmInference: LlmInference? = null
+    private var ggufHandle: Long = 0L
     private val lock = Mutex()
     private val history = ArrayDeque<Pair<String, String>>()
 
@@ -20,7 +21,7 @@ class LlmInferenceManager(
         private set
 
     val isReady: Boolean
-        get() = llmInference != null
+        get() = llmInference != null || ggufHandle != 0L
 
     val isGguf: Boolean
         get() = modelPath.endsWith(".gguf", ignoreCase = true)
@@ -31,27 +32,69 @@ class LlmInferenceManager(
         private const val MAX_ANSWER_TEXT = 300 // Разрешаем модели отвечать чуть длиннее
         private const val MAX_TOKENS = 1024
         private const val MAX_CODE_CHARS = 12_000
+        private const val GGUF_CTX_SIZE = 4096
+        private const val GGUF_MAX_CODE_TOKENS = 2048
     }
 
     suspend fun initAsync() = withContext(Dispatchers.IO) {
-        try {
-            if (isGguf) {
-                llmInference = null
-                lastError = "Формат .gguf не поддерживается MediaPipe LlmInference (нужен JNI/llama.cpp бэкенд)"
-                return@withContext
+        lock.withLock {
+            closeLocked()
+            try {
+                if (isGguf) {
+                    if (!LlamaCppBridge.isNativeAvailable()) {
+                        lastError = "Не загружена библиотека llama_jni: ${LlamaCppBridge.loadError}"
+                        return@withContext
+                    }
+                    val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+                    val handle = LlamaCppBridge.nativeInit(
+                        modelPath = modelPath,
+                        nCtx = GGUF_CTX_SIZE,
+                        nThreads = threads,
+                        nGpuLayers = 0
+                    )
+                    if (handle == 0L) {
+                        lastError = "Ошибка инициализации GGUF: $modelPath"
+                        return@withContext
+                    }
+                    ggufHandle = handle
+                    lastError = "GGUF модель загружена"
+                    return@withContext
+                }
+
+                val options = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelPath)
+                    .setMaxTokens(MAX_TOKENS)
+                    .setMaxTopK(40) // Увеличили для разнообразия
+                    .build()
+
+                llmInference = LlmInference.createFromOptions(context, options)
+                lastError = "Модель загружена"
+            } catch (e: Throwable) {
+                closeLocked()
+                lastError = "Ошибка модели: ${e.javaClass.simpleName}: ${e.message}"
             }
+        }
+    }
 
-            val options = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelPath)
-                .setMaxTokens(MAX_TOKENS)
-                .setMaxTopK(40) // Увеличили для разнообразия
-                .build()
+    private fun closeLocked() {
+        try {
+            llmInference?.close()
+        } catch (_: Throwable) {
+        }
+        llmInference = null
 
-            llmInference = LlmInference.createFromOptions(context, options)
-            lastError = "Модель загружена"
-        } catch (e: Throwable) {
-            llmInference = null
-            lastError = "Ошибка модели: ${e.javaClass.simpleName}: ${e.message}"
+        if (ggufHandle != 0L) {
+            try {
+                LlamaCppBridge.nativeFree(ggufHandle)
+            } catch (_: Throwable) {
+            }
+            ggufHandle = 0L
+        }
+    }
+
+    suspend fun close() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            closeLocked()
         }
     }
 
@@ -122,6 +165,26 @@ class LlmInferenceManager(
         }
     }
 
+    private fun generateText(
+        prompt: String,
+        maxTokens: Int = MAX_TOKENS,
+        temperature: Float = 0.4f,
+        topK: Int = 20
+    ): String {
+        val handle = ggufHandle
+        if (handle != 0L) {
+            return LlamaCppBridge.nativeGenerate(
+                handle = handle,
+                prompt = prompt,
+                maxTokens = maxTokens,
+                temperature = temperature,
+                topK = topK
+            )
+        }
+        val engine = llmInference ?: error("Модель не загружена")
+        return generate(engine, prompt)
+    }
+
     private fun normalizeForCompare(text: String): String {
         return text.lowercase()
             .replace(Regex("[\\p{Punct}«»—–…]+"), " ")
@@ -181,9 +244,8 @@ class LlmInferenceManager(
     suspend fun reply(userText: String): String? =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val engine = llmInference
-                if (engine == null) {
-                    if (!isGguf) lastError = "Модель не загружена"
+                if (!isReady) {
+                    lastError = "Модель не загружена"
                     return@withLock null
                 }
 
@@ -194,8 +256,14 @@ class LlmInferenceManager(
                 val prompt = buildPrompt(truncatedUserText)
 
                 return@withLock try {
-                    val rawResponse = generate(engine, prompt)
+                    val rawResponse = generateText(
+                        prompt = prompt,
+                        maxTokens = MAX_TOKENS,
+                        temperature = 0.4f,
+                        topK = 20
+                    )
                         .substringBefore("<end_of_turn>")
+                        .substringBefore("<|im_end|>")
                         .trim()
                         .removePrefix("Атлас:")
                         .trim()
@@ -226,16 +294,20 @@ class LlmInferenceManager(
     suspend fun replyCodeReview(codePrompt: String): String? =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val engine = llmInference
-                if (engine == null) {
-                    if (!isGguf) lastError = "Модель не загружена"
+                if (!isReady) {
+                    lastError = "Модель не загружена"
                     return@withLock null
                 }
 
                 if (codePrompt.isBlank()) return@withLock null
 
                 return@withLock try {
-                    val raw = generate(engine, buildCodePrompt(codePrompt))
+                    val raw = generateText(
+                        prompt = buildCodePrompt(codePrompt),
+                        maxTokens = GGUF_MAX_CODE_TOKENS,
+                        temperature = 0.2f,
+                        topK = 20
+                    )
                         .substringBefore("<|im_end|>")
                         .trim()
                     if (raw.isBlank()) {
