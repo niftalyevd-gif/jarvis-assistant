@@ -31,9 +31,10 @@ class LlmInferenceManager(
         private const val MAX_USER_TEXT = 500 // Даем пользователю сказать больше
         private const val MAX_ANSWER_TEXT = 300 // Разрешаем модели отвечать чуть длиннее
         private const val MAX_TOKENS = 1024
-        private const val MAX_CODE_CHARS = 12_000
+        private const val GGUF_CHAT_TOKENS = 160
+        private const val MAX_CODE_CHARS = 5_000
         private const val GGUF_CTX_SIZE = 4096
-        private const val GGUF_MAX_CODE_TOKENS = 2048
+        private const val GGUF_MAX_CODE_TOKENS = 700
     }
 
     suspend fun initAsync() = withContext(Dispatchers.IO) {
@@ -135,20 +136,15 @@ class LlmInferenceManager(
         return sb.toString()
     }
 
-    private fun buildCodePrompt(codePrompt: String): String {
-        val systemMsg =
-            "Ты Senior Kotlin/Android разработчик. Найди ошибки в коде, кратко перечисли их " +
-                "и верни полный исправленный код без сокращений и без git diff."
-        return buildString {
-            append("<|im_start|>system\n")
-            append(systemMsg)
-            append("<|im_end|>\n")
-            append("<|im_start|>user\n")
-            append(codePrompt.take(MAX_CODE_CHARS))
-            append("<|im_end|>\n")
-            append("<|im_start|>assistant\n")
-        }
-    }
+    private val codeSystem =
+        "Ты опытный Kotlin/Android разработчик. Отвечай по-русски. Назови ошибку и покажи исправление. " +
+            "Если ошибки нет, так и скажи."
+
+    private fun ggufGenerate(system: String, user: String, maxTokens: Int, temperature: Float): String =
+        String(
+            LlamaCppBridge.nativeGenerate(ggufHandle, system, user, maxTokens, temperature, 20),
+            Charsets.UTF_8
+        )
 
     private fun generate(engine: LlmInference, prompt: String): String {
         val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
@@ -165,26 +161,6 @@ class LlmInferenceManager(
         }
     }
 
-    private fun generateText(
-        prompt: String,
-        maxTokens: Int = MAX_TOKENS,
-        temperature: Float = 0.4f,
-        topK: Int = 20
-    ): String {
-        val handle = ggufHandle
-        if (handle != 0L) {
-            return LlamaCppBridge.nativeGenerate(
-                handle = handle,
-                prompt = prompt,
-                maxTokens = maxTokens,
-                temperature = temperature,
-                topK = topK
-            )
-        }
-        val engine = llmInference ?: error("Модель не загружена")
-        return generate(engine, prompt)
-    }
-
     private fun normalizeForCompare(text: String): String {
         return text.lowercase()
             .replace(Regex("[\\p{Punct}«»—–…]+"), " ")
@@ -192,17 +168,12 @@ class LlmInferenceManager(
             .trim()
     }
 
-    // Оставили только самую базовую проверку на полный бред (повтор одного слова 3 раза)
+    // Бред: одно слово занимает почти половину ответа
     private fun hasGibberishOrRepetition(answer: String): Boolean {
-        val norm = normalizeForCompare(answer)
-        if (norm.isBlank()) return true
-
-        val words = norm.split(" ").filter { it.length >= 2 }
-        if (words.size >= 4) {
-            val counts = words.groupingBy { it }.eachCount()
-            if (counts.values.any { it >= 3 }) return true // Если одно слово повторяется 3+ раза
-        }
-        return false
+        val words = normalizeForCompare(answer).split(" ").filter { it.isNotBlank() }
+        if (words.size < 6) return words.isEmpty()
+        val top = words.groupingBy { it }.eachCount().values.maxOrNull() ?: 0
+        return top * 10 > words.size * 4
     }
 
     // Убрали проверку на вопросы и на "эхо". Теперь модель может отвечать свободно.
@@ -253,15 +224,15 @@ class LlmInferenceManager(
                 if (cleanUserText.isBlank()) return@withLock null
 
                 val truncatedUserText = cleanUserText.take(MAX_USER_TEXT)
-                val prompt = buildPrompt(truncatedUserText)
-
                 return@withLock try {
-                    val rawResponse = generateText(
-                        prompt = prompt,
-                        maxTokens = MAX_TOKENS,
-                        temperature = 0.4f,
-                        topK = 20
-                    )
+                    val engine = llmInference
+                    val rawResponse = (if (ggufHandle != 0L) {
+                        val past = history.joinToString("\n") { "Человек: ${it.first}\nТы: ${it.second}" }
+                        val system = if (past.isBlank()) systemText() else systemText() + "\nРанее в разговоре:\n" + past
+                        ggufGenerate(system, truncatedUserText, GGUF_CHAT_TOKENS, 0.4f)
+                    } else {
+                        generate(engine ?: error("Модель не загружена"), buildPrompt(truncatedUserText))
+                    })
                         .substringBefore("<end_of_turn>")
                         .substringBefore("<|im_end|>")
                         .trim()
@@ -302,12 +273,16 @@ class LlmInferenceManager(
                 if (codePrompt.isBlank()) return@withLock null
 
                 return@withLock try {
-                    val raw = generateText(
-                        prompt = buildCodePrompt(codePrompt),
-                        maxTokens = GGUF_MAX_CODE_TOKENS,
-                        temperature = 0.2f,
-                        topK = 20
-                    )
+                    val code = codePrompt.take(MAX_CODE_CHARS)
+                    val engine = llmInference
+                    val raw = (if (ggufHandle != 0L) {
+                        ggufGenerate(codeSystem, code, GGUF_MAX_CODE_TOKENS, 0.2f)
+                    } else {
+                        generate(
+                            engine ?: error("Модель не загружена"),
+                            "<start_of_turn>user\n$codeSystem\n\n$code<end_of_turn>\n<start_of_turn>model\n"
+                        )
+                    })
                         .substringBefore("<|im_end|>")
                         .trim()
                     if (raw.isBlank()) {
