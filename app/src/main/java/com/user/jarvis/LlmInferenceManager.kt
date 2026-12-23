@@ -22,15 +22,25 @@ class LlmInferenceManager(
     val isReady: Boolean
         get() = llmInference != null
 
+    val isGguf: Boolean
+        get() = modelPath.endsWith(".gguf", ignoreCase = true)
+
     companion object {
         private const val MAX_HISTORY = 4 // Немного увеличили память для контекста
         private const val MAX_USER_TEXT = 500 // Даем пользователю сказать больше
         private const val MAX_ANSWER_TEXT = 300 // Разрешаем модели отвечать чуть длиннее
         private const val MAX_TOKENS = 1024
+        private const val MAX_CODE_CHARS = 12_000
     }
 
     suspend fun initAsync() = withContext(Dispatchers.IO) {
         try {
+            if (isGguf) {
+                llmInference = null
+                lastError = "Формат .gguf не поддерживается MediaPipe LlmInference (нужен JNI/llama.cpp бэкенд)"
+                return@withContext
+            }
+
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
                 .setMaxTokens(MAX_TOKENS)
@@ -82,6 +92,21 @@ class LlmInferenceManager(
         return sb.toString()
     }
 
+    private fun buildCodePrompt(codePrompt: String): String {
+        val systemMsg =
+            "Ты Senior Kotlin/Android разработчик. Найди ошибки в коде, кратко перечисли их " +
+                "и верни полный исправленный код без сокращений и без git diff."
+        return buildString {
+            append("<|im_start|>system\n")
+            append(systemMsg)
+            append("<|im_end|>\n")
+            append("<|im_start|>user\n")
+            append(codePrompt.take(MAX_CODE_CHARS))
+            append("<|im_end|>\n")
+            append("<|im_start|>assistant\n")
+        }
+    }
+
     private fun generate(engine: LlmInference, prompt: String): String {
         val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
             .setTopK(20)
@@ -121,10 +146,10 @@ class LlmInferenceManager(
     private fun isEchoOrInvalid(answer: String, userText: String): Boolean {
         val normAnswer = normalizeForCompare(answer)
         if (normAnswer.isBlank()) return true
-        
+
         // Если ответ - это точная копия вопроса, это плохо
         if (normAnswer == normalizeForCompare(userText)) return true
-        
+
         // Если модель просто выдала мусор (одно слово 10 раз подряд)
         if (hasGibberishOrRepetition(answer)) return true
 
@@ -132,7 +157,7 @@ class LlmInferenceManager(
         val letters = answer.count { it.isLetter() }
         val cyrillic = answer.count { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }
         if (letters >= 6 && cyrillic * 10 < letters * 6) return true
-        
+
         return false
     }
 
@@ -158,7 +183,7 @@ class LlmInferenceManager(
             lock.withLock {
                 val engine = llmInference
                 if (engine == null) {
-                    lastError = "Модель не загружена"
+                    if (!isGguf) lastError = "Модель не загружена"
                     return@withLock null
                 }
 
@@ -193,6 +218,34 @@ class LlmInferenceManager(
                     answer
                 } catch (e: Throwable) {
                     lastError = "Ошибка генерации: ${e.javaClass.simpleName}: ${e.message}"
+                    null
+                }
+            }
+        }
+
+    suspend fun replyCodeReview(codePrompt: String): String? =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val engine = llmInference
+                if (engine == null) {
+                    if (!isGguf) lastError = "Модель не загружена"
+                    return@withLock null
+                }
+
+                if (codePrompt.isBlank()) return@withLock null
+
+                return@withLock try {
+                    val raw = generate(engine, buildCodePrompt(codePrompt))
+                        .substringBefore("<|im_end|>")
+                        .trim()
+                    if (raw.isBlank()) {
+                        lastError = "Модель вернула пустой ответ по коду"
+                        return@withLock null
+                    }
+                    lastError = ""
+                    raw
+                } catch (e: Throwable) {
+                    lastError = "Ошибка генерации кода: ${e.javaClass.simpleName}: ${e.message}"
                     null
                 }
             }
