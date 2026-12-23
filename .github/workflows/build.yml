@@ -152,7 +152,7 @@ jobs:
               }
 
               auto sparams = llama_sampler_chain_default_params();
-              llama_sampler* smpl = llama_sampler_chain_init(&sparams);
+              llama_sampler* smpl = llama_sampler_chain_init(sparams);
               llama_sampler_chain_add(smpl, llama_sampler_init_top_k(topK));
               llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
               llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
