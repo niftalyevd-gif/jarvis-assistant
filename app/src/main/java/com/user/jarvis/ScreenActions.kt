@@ -9,10 +9,15 @@ object ScreenActions {
 
     fun tryHandle(context: Context, lower: String, rude: Boolean): String? {
         val l = lower.trim()
+
         val shot = l.contains("скриншот") || l.contains("снимок экрана") ||
             Regex("^(?:сделай|сними)\\s+скрин$").matches(l)
         val record = Regex("(запиши|записать|включи запись|начни запись|запись)\\s+(экран|экрана)").containsMatchIn(l)
-        if (!shot && !record) return null
+        val readScreen = Regex(
+            "(прочитай|прочти|что\\s+(на|сейчас\\s+на)|опиши)\\s+(экран|экране|экрана)|что\\s+на\\s+экране"
+        ).containsMatchIn(l)
+
+        if (!shot && !record && !readScreen) return null
 
         if (!JarvisAccessibilityService.isRunning()) {
             try {
@@ -25,6 +30,15 @@ object ScreenActions {
             return "Включите службу «Jarvis» в специальных возможностях и повторите команду, сэр."
         }
 
+        if (readScreen) {
+            val text = JarvisAccessibilityService.readScreenText()
+            return when {
+                text.isNullOrBlank() -> "На экране нет читаемого текста, сэр."
+                rude -> text
+                else -> "На экране: $text"
+            }
+        }
+
         if (shot) {
             return if (JarvisAccessibilityService.takeScreenshot()) {
                 if (rude) "Щёлкнул." else "Скриншот сделан, сэр."
@@ -33,7 +47,6 @@ object ScreenActions {
             }
         }
 
-        // Запись экрана Android голосом включить не даёт: открываем шторку, там кнопка записи
         val opened = JarvisAccessibilityService.openQuickSettings()
         return if (opened) {
             "Открыл шторку, сэр. Нажмите «Запись экрана»: запустить её голосом Android не позволяет."
