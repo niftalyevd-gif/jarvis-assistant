@@ -137,13 +137,13 @@ class JarvisListeningService : Service() {
 
         // Минимальная громкость голоса. Реагирует на телевизор или тихие звуки: увеличь (500, 700).
         // Не слышит тебя при обычной речи: уменьши (250).
-        private const val MIN_RMS = 350.0
+        private const val MIN_RMS = 250.0
         private const val MAX_RMS = 1400.0
         private const val NOISE_FACTOR = 3.0
 
         // Насколько модель должна быть уверена в слове «Атлас» (0..1).
         // Реагирует на лишнее: 0.75-0.8. Не слышит тебя: 0.5.
-        private const val MIN_CONF = 0.70
+        private const val MIN_CONF = 0.55
 
         // Слово «Атлас» должно прозвучать в самом начале фразы (секунды от начала записи).
         // Телевизор и чужие разговоры почти никогда не начинаются именно с него.
@@ -151,7 +151,7 @@ class JarvisListeningService : Service() {
 
         // Громкость самого слова «Атлас» (обычная речь рядом с телефоном).
         // Реагирует на телевизор: увеличь (800, 1000). Не слышит тебя: уменьши (400).
-        private const val MIN_WAKE_RMS = 600.0
+        private const val MIN_WAKE_RMS = 350.0
 
         // Если одно слово «Атлас» без команды, вся фраза должна быть короткой (секунды).
         // Иначе это чужая речь, где случайно прозвучало похожее слово.
@@ -159,10 +159,10 @@ class JarvisListeningService : Service() {
 
         // Второй проверяющий проход: полная модель тоже должна услышать «Атлас» в начале фразы.
         // Это главная защита от ложных срабатываний. false = отключить проверку.
-        private const val VERIFY_WITH_FULL_MODEL = true
+        private const val VERIFY_WITH_FULL_MODEL = false 
 
         // Если полная модель ничего не разобрала, слово принимаем только при такой уверенности
-        private const val VERIFY_BLANK_MIN_CONF = 0.85
+        private const val VERIFY_BLANK_MIN_CONF = 0.70
 
         // Допустимая длина слова «Атлас» в секундах (отсекает щелчки и длинные слова)
         private const val MIN_WAKE_SEC = 0.25
