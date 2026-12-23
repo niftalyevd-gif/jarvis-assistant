@@ -101,6 +101,27 @@ class JarvisAccessibilityService : AccessibilityService() {
             }
         }
 
+        /** Собирает видимый текст с текущего экрана. */
+        fun readScreenText(): String? {
+            return try {
+                val root = instance?.rootInActiveWindow ?: return null
+                val parts = LinkedHashSet<String>()
+                fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+                    if (node == null || depth > 40 || parts.size >= 80) return
+                    val t = node.text?.toString()?.trim().orEmpty()
+                    val d = node.contentDescription?.toString()?.trim().orEmpty()
+                    if (t.length >= 2) parts.add(t)
+                    else if (d.length >= 2) parts.add(d)
+                    for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+                }
+                walk(root, 0)
+                if (parts.isEmpty()) null else parts.joinToString(". ").take(1200)
+            } catch (e: Exception) {
+                CrashLogger.log("ОШИБКА ЧТЕНИЯ ЭКРАНА", e)
+                null
+            }
+        }
+
         /** Пакет приложения, которое сейчас на экране (или null). */
         fun foregroundPackage(): String? {
             return try {
