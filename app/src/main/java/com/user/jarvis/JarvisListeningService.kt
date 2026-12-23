@@ -270,6 +270,10 @@ class JarvisListeningService : Service() {
             try {
                 var dir = findModelDir()
                 if (dir == null) {
+                    installFromAssets()
+                    dir = findModelDir()
+                }
+                if (dir == null) {
                     // Ищем модель Vosk в «Загрузках» (папкой или zip-файлом) и копируем к себе
                     importModelFromSharedStorage()
                     dir = findModelDir()
@@ -306,6 +310,10 @@ class JarvisListeningService : Service() {
                 startAudioLoop()
             } catch (e: Throwable) {
                 CrashLogger.log("ОШИБКА ЗАГРУЗКИ МОДЕЛИ VOSK", e)
+                JarvisUiState.serviceStatus = "Ошибка загрузки модели, выключи и включи фон"
+                JarvisUiState.log(JarvisUiState.Kind.ERROR, "Модель не загрузилась: ${e.message}")
+                // Повреждённую копию удаляем, при следующем запуске она распакуется заново
+                File(filesDir, "vosk_ru").deleteRecursively()
             }
         }
     }
@@ -377,6 +385,21 @@ class JarvisListeningService : Service() {
             false
         } finally {
             tmp.deleteRecursively()
+        }
+    }
+
+    // Модель, вшитая в APK при сборке на GitHub
+    private fun installFromAssets() {
+        val zipFile = File(filesDir, "vosk_asset.zip")
+        try {
+            assets.open("vosk-model-ru.zip").use { input ->
+                FileOutputStream(zipFile).use { output -> input.copyTo(output) }
+            }
+            installFromZip(zipFile)
+        } catch (e: Throwable) {
+            CrashLogger.log("ОШИБКА РАСПАКОВКИ МОДЕЛИ ИЗ APK", e)
+        } finally {
+            zipFile.delete()
         }
     }
 
