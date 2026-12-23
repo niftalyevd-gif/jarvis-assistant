@@ -105,13 +105,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         // ---- Голос и батарея ----
-        findViewById<View>(R.id.rowVoice).setOnClickListener {
-            Toast.makeText(
-                this,
-                "Сейчас установлен один голос: Денис. Другие голоса можно добавить позже.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
+        findViewById<View>(R.id.rowVoice).setOnClickListener { showVoices() }
 
         findViewById<View>(R.id.rowBattery).setOnClickListener {
             if (BackgroundMode.isIgnoringBatteryOptimizations(this)) {
@@ -169,6 +163,29 @@ class SettingsActivity : AppCompatActivity() {
         setChecked(switchBackground, BackgroundMode.isRunning(this))
         setChecked(switchWakeWord, JarvisSettings.wakeWordEnabled(this))
         setChecked(switchRude, Personality.rudeModeEnabled)
+    }
+
+    // Список голосов читается из RHVoice при каждом открытии
+    private fun showVoices() {
+        TextToSpeechManager.queryVoices(this) { voices, current ->
+            if (isFinishing || isDestroyed) return@queryVoices
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Голос")
+                .setSingleChoiceItems(voices.toTypedArray(), voices.indexOf(current)) { dialog, which ->
+                    dialog.dismiss()
+                    chooseVoice(voices[which])
+                }
+                .setNegativeButton("Закрыть", null)
+                .show()
+        }
+    }
+
+    private fun chooseVoice(name: String) {
+        getSharedPreferences("atlas_voice_prefs", MODE_PRIVATE)
+            .edit().putString("selected_voice", name).apply()
+        if (JarvisCore.hasVoice()) JarvisCore.reloadVoice() else JarvisCore.init(applicationContext)
+        // даём голосу загрузиться и произносим пробную фразу
+        window.decorView.postDelayed({ JarvisCore.speakOnly("Так звучит мой голос, сэр.") }, 1500L)
     }
 
     // Меняет переключатель, не вызывая его обработчик
