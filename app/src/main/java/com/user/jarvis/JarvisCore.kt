@@ -1,6 +1,14 @@
 package com.user.jarvis
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.location.Location
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.util.Consumer
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import android.content.Intent
 import android.location.LocationManager
 import android.os.Handler
@@ -341,15 +349,45 @@ object JarvisCore {
         return t
     }
 
+    // Сначала запрашиваем текущее место, если не вышло — берём последнее известное
+    @SuppressLint("MissingPermission")
+    private suspend fun findLocation(context: Context): Location? {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+        for (provider in providers) {
+            try {
+                if (!lm.isProviderEnabled(provider)) continue
+                val fresh = withTimeoutOrNull(8000L) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        LocationManagerCompat.getCurrentLocation(
+                            lm,
+                            provider,
+                            null as android.os.CancellationSignal?,
+                            ContextCompat.getMainExecutor(context),
+                            Consumer<Location?> { if (cont.isActive) cont.resume(it) }
+                        )
+                    }
+                }
+                if (fresh != null) return fresh
+            } catch (e: Throwable) {
+                CrashLogger.log("ОШИБКА ГЕОЛОКАЦИИ ($provider)", e)
+            }
+        }
+        for (provider in providers) {
+            try {
+                lm.getLastKnownLocation(provider)?.let { return it }
+            } catch (_: Throwable) {
+            }
+        }
+        return null
+    }
+
     private suspend fun askWeather(context: Context): String = withContext(Dispatchers.IO) {
         try {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            val loc = findLocation(context)
+                ?: return@withContext "Не могу определить координаты. Проверь, что геолокация включена, и открой приложение."
 
-            if (loc == null) return@withContext "Не могу определить координаты. Включи геолокацию."
-
-            val url = "https://open-meteo.com{loc.latitude}&longitude=${loc.longitude}&current_weather=true"
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current_weather=true"
             val request = Request.Builder().url(url).get().build()
             httpClient.newCall(request).execute().use { response ->
                 val body = response.body?.string() ?: return@withContext "Не могу получить погоду."
@@ -367,7 +405,8 @@ object JarvisCore {
     private suspend fun askWikipedia(query: String): String = withContext(Dispatchers.IO) {
         try {
             val encodedQuery = URLEncoder.encode(query, "UTF-8")
-            val url = "https://wikipedia.org"
+            val title = encodedQuery.replace("+", "_")
+            val url = "https://ru.wikipedia.org/api/rest_v1/page/summary/$title"
             val request = Request.Builder().url(url).header("User-Agent", "JarvisApp/1.0").get().build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext "Не нашёл информацию по запросу «$query»."
