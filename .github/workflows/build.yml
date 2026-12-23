@@ -57,72 +57,20 @@ jobs:
           rm -f app/src/main/assets/denis/.gitkeep
           ls -la app/src/main/assets/denis
 
-      - name: Download RHVoice male voice repos into assets
+      - name: Download Vosk model into assets
         run: |
           set -euo pipefail
           rm -rf app/src/main/assets/rhvoice
-          mkdir -p app/src/main/assets/rhvoice/voices
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip" \
+            -o app/src/main/assets/vosk-model-ru.zip
+          unzip -tq app/src/main/assets/vosk-model-ru.zip
 
-          python3 - <<'PY'
-          import os
-          import shutil
-          import tempfile
-          import urllib.request
-          import zipfile
-
-          repos = [
-              ("pavel", "RHVoice/pavel-rus"),
-              ("aleksandr_hq", "RHVoice/aleksandr-hq-rus"),
-              ("seva", "RHVoice/Seva-rus"),
-          ]
-
-          downloaded = []
-          for folder, repo in repos:
-              dest = os.path.join("app/src/main/assets/rhvoice/voices", folder)
-              os.makedirs(dest, exist_ok=True)
-              ok = False
-
-              for branch in ("master", "main"):
-                  url = f"https://codeload.github.com/{repo}/zip/refs/heads/{branch}"
-                  tmp_zip = None
-                  tmp_dir = tempfile.mkdtemp(prefix="rhv_")
-                  try:
-                      with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as f:
-                          tmp_zip = f.name
-                      req = urllib.request.Request(url, headers={"User-Agent": "GitHubActions/1.0"})
-                      with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_zip, "wb") as out:
-                          out.write(resp.read())
-                      with zipfile.ZipFile(tmp_zip, "r") as zf:
-                          zf.extractall(tmp_dir)
-                      roots = [d for d in os.listdir(tmp_dir) if os.path.isdir(os.path.join(tmp_dir, d))]
-                      src = os.path.join(tmp_dir, roots[0]) if roots else tmp_dir
-                      for item in os.listdir(src):
-                          s = os.path.join(src, item)
-                          t = os.path.join(dest, item)
-                          if os.path.isdir(s):
-                              shutil.copytree(s, t, dirs_exist_ok=True)
-                          else:
-                              shutil.copy2(s, t)
-                      print(f"[OK] {repo} ({branch}) -> {dest}")
-                      downloaded.append(folder)
-                      ok = True
-                      break
-                  except Exception as e:
-                      print(f"[WARN] {repo} ({branch}): {e}")
-                  finally:
-                      if tmp_zip and os.path.exists(tmp_zip):
-                          os.remove(tmp_zip)
-                      shutil.rmtree(tmp_dir, ignore_errors=True)
-
-              if not ok:
-                  shutil.rmtree(dest, ignore_errors=True)
-
-          with open("app/src/main/assets/rhvoice/voices_list.txt", "w", encoding="utf-8") as fh:
-              fh.write("\n".join(downloaded) + ("\n" if downloaded else ""))
-          print("Downloaded voices:", ", ".join(downloaded) if downloaded else "none")
-          PY
-
-          ls -la app/src/main/assets/rhvoice/voices
+      - name: Keep the same signing key between builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
