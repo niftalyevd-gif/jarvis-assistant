@@ -8,8 +8,9 @@ import java.io.File
 object ModelFileManager {
 
     private const val MODEL_FILE_NAME = "model.task"
-    private val APP_EXTENSIONS = listOf("task", "bin", "litertlm")
-    private val SHARED_EXTENSIONS = listOf("task", "litertlm")
+    private const val GGUF_FILE_NAME = "model.gguf"
+    private val APP_EXTENSIONS = listOf("task", "bin", "litertlm", "gguf")
+    private val SHARED_EXTENSIONS = listOf("task", "litertlm", "gguf")
     private const val MIN_SIZE_BYTES = 50L * 1024 * 1024
 
     private fun searchDirs(context: Context): List<File> =
@@ -18,9 +19,10 @@ object ModelFileManager {
     private fun rank(f: File): Int {
         val n = f.name.lowercase()
         return when {
-            n == MODEL_FILE_NAME -> 0
+            n == MODEL_FILE_NAME || n == GGUF_FILE_NAME -> 0
             n.startsWith("jarvis") -> 1
             n.contains("gemma") -> 2
+            n.endsWith(".gguf") -> 2
             n.endsWith(".task") -> 3
             else -> 4
         }
@@ -43,6 +45,14 @@ object ModelFileManager {
         findExisting(context) ?: File(context.filesDir, MODEL_FILE_NAME)
 
     fun modelReady(context: Context): Boolean = findExisting(context) != null
+
+    fun isGgufModel(context: Context): Boolean =
+        modelFile(context).extension.equals("gguf", ignoreCase = true)
+
+    private fun targetNameFor(sourceName: String?): String {
+        val ext = sourceName?.substringAfterLast('.', "")?.lowercase()
+        return if (ext == "gguf") GGUF_FILE_NAME else MODEL_FILE_NAME
+    }
 
     fun findInSharedStorage(): File? {
         val root = Environment.getExternalStorageDirectory()
@@ -70,8 +80,9 @@ object ModelFileManager {
 
     fun copyIntoApp(context: Context, source: File): Boolean {
         return try {
-            val target = File(context.filesDir, MODEL_FILE_NAME)
-            val tmp = File(context.filesDir, "$MODEL_FILE_NAME.tmp")
+            val targetName = targetNameFor(source.name)
+            val target = File(context.filesDir, targetName)
+            val tmp = File(context.filesDir, "$targetName.tmp")
             source.inputStream().use { input ->
                 tmp.outputStream().use { output -> input.copyTo(output) }
             }
@@ -84,12 +95,16 @@ object ModelFileManager {
 
     fun importModel(context: Context, sourceUri: Uri): Boolean {
         return try {
-            val target = File(context.filesDir, MODEL_FILE_NAME)
+            val targetName = targetNameFor(sourceUri.lastPathSegment)
+            val target = File(context.filesDir, targetName)
+            val tmp = File(context.filesDir, "$targetName.tmp")
             context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                target.outputStream().use { output ->
+                tmp.outputStream().use { output ->
                     input.copyTo(output)
                 }
-            }
+            } ?: return false
+            target.delete()
+            tmp.renameTo(target)
             modelReady(context)
         } catch (_: Exception) {
             false
