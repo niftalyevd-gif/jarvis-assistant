@@ -42,6 +42,8 @@ android {
         jniLibs {
             pickFirsts += "lib/arm64-v8a/libonnxruntime.so"
             pickFirsts += "lib/armeabi-v7a/libonnxruntime.so"
+            // Если добавишь свой .so / AAR под llama.cpp (GGUF), при необходимости добавь сюда pickFirsts
+            // pickFirsts += "lib/arm64-v8a/libllama.so"
         }
     }
 }
@@ -55,6 +57,8 @@ dependencies {
 
     implementation("com.google.mediapipe:tasks-genai:0.10.27")
     implementation(files("libs/sherpa-onnx.aar"))
+    // Опционально: локальный AAR/JAR под GGUF (если соберёшь/положишь в app/libs/)
+    // implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.json:json:20240303")
