@@ -19,7 +19,7 @@ object MusicControl {
     private val handler = Handler(Looper.getMainLooper())
 
     private val knownPlayers = listOf(
-        "Музыка Visha",
+        "com.transsion.magicshow",
         "com.spotify.music",
         "com.google.android.apps.youtube.music",
         "com.afmobi.boomplayer",
@@ -85,7 +85,10 @@ object MusicControl {
     private fun controller(context: Context): android.media.session.MediaController? {
         return try {
             val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as android.media.session.MediaSessionManager
-            msm.getActiveSessions(android.content.ComponentName(context, JarvisNotificationListener::class.java)).firstOrNull()
+            val all = msm.getActiveSessions(android.content.ComponentName(context, JarvisNotificationListener::class.java))
+            all.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
+                ?: all.firstOrNull { it.packageName in knownPlayers }
+                ?: all.firstOrNull()
         } catch (_: Throwable) {
             null
         }
@@ -113,17 +116,18 @@ object MusicControl {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val pm = context.packageManager
 
-        // 1. Плеер уже открыт (даже на паузе): запускаем напрямую
-        if (controller(context) != null) {
-            transport(context, KeyEvent.KEYCODE_MEDIA_PLAY)
-            return if (rude) "Врубаю музыку." else "Включаю музыку, сэр."
-        }
-        sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+        val reply = if (rude) "Врубаю музыку." else "Включаю музыку, сэр."
+        if (am.isMusicActive) return reply
+
+        // 1. Музыкальный плеер уже открыт (на паузе): запускаем напрямую
+        val c = controller(context)
+        val direct = c != null && c.packageName in knownPlayers
+        if (direct) transport(context, KeyEvent.KEYCODE_MEDIA_PLAY)
 
         handler.postDelayed({
             if (am.isMusicActive) return@postDelayed
             try {
-                // 2. Открываем установленный музыкальный плеер (ВК и общий поиск не трогаем)
+                // 2. Открываем плеер (первым в списке стоит Visha)
                 val pkg = knownPlayers.firstOrNull { pm.getLaunchIntentForPackage(it) != null }
                 val launch = (if (pkg != null) pm.getLaunchIntentForPackage(pkg) else null)
                     ?: Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
@@ -144,9 +148,9 @@ object MusicControl {
             } catch (e: Throwable) {
                 CrashLogger.log("ОШИБКА ОТКРЫТИЯ МУЗЫКАЛЬНОГО ПРИЛОЖЕНИЯ", e)
             }
-        }, 1200L)
+        }, if (direct) 1500L else 0L)
 
-        return if (rude) "Врубаю музыку." else "Включаю музыку, сэр."
+        return reply
     }
 
     private fun playSong(context: Context, query: String, rude: Boolean): String {
