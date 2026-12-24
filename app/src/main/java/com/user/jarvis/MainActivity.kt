@@ -117,6 +117,109 @@ class MainActivity : AppCompatActivity() {
             addImageMessageToChat(uri, isUser = true)
         }
 
+    private val pickCodeFile =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            if (uri != null) sendCodeFile(uri)
+        }
+
+    private fun sendCodeFile(uri: Uri) {
+        lifecycleScope.launch {
+            val limit = 5_000
+            var name = "файл"
+            val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    contentResolver.query(
+                        uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+                    )?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                        val buffer = CharArray(limit + 1)
+                        var total = 0
+                        while (total < buffer.size) {
+                            val read = reader.read(buffer, total, buffer.size - total)
+                            if (read < 0) break
+                            total += read
+                        }
+                        String(buffer, 0, total)
+                    }
+                } catch (e: Exception) {
+                    CrashLogger.log("ОШИБКА ЧТЕНИЯ ФАЙЛА", e)
+                    null
+                }
+            }
+
+            addTextMessageToChat("📎 $name", isUser = true)
+            if (text.isNullOrBlank() || text.contains('\u0000')) {
+                addTextMessageToChat("Не смог прочитать. Нужен текстовый файл с кодом, не архив.", isUser = false)
+                return@launch
+            }
+            if (text.length > limit) {
+                addTextMessageToChat(
+                    "Файл большой: проверю только первые $limit символов.", isUser = false
+                )
+            }
+            JarvisCore.reviewFile(name, text.take(limit))
+        }
+    }
+
+    private fun showAttachMenu() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setItems(arrayOf("Фото", "Файл с кодом")) { _, which ->
+                if (which == 0) pickPhotoForChat.launch("image/*") else pickCodeFile.launch("*/*")
+            }
+            .show()
+    }
+
+    private var liveRow: LinearLayout? = null
+    private var liveText: TextView? = null
+
+    // Пузырь с растущим ответом и кнопкой «Стоп»
+    private fun showPartial(text: String?) {
+        val container = chatContainer ?: return
+        if (text == null) {
+            liveRow?.let { container.removeView(it) }
+            liveRow = null
+            liveText = null
+            return
+        }
+
+        if (liveRow?.parent !== container) {
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(11), dp(16), dp(8))
+                background = bubbleBackground(false)
+            }
+            val body = TextView(this).apply {
+                setTextColor(Color.parseColor("#E8FFFF"))
+                textSize = 16f
+                maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt() - dp(32)
+            }
+            val stop = TextView(this).apply {
+                this.text = "■ Стоп"
+                setTextColor(accent)
+                textSize = 16f
+                setPadding(0, dp(10), dp(24), dp(6))
+                setOnClickListener { JarvisCore.stopThinking() }
+            }
+            bubble.addView(body)
+            bubble.addView(stop)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.START
+                setPadding(0, dp(6), 0, dp(6))
+                addView(bubble)
+            }
+            container.addView(row)
+            liveRow = row
+            liveText = body
+            chatScrollView?.post { chatScrollView?.fullScroll(View.FOCUS_DOWN) }
+        }
+
+        // прокручиваем вниз, только если пользователь сам не листает выше
+        val atBottom = chatScrollView?.let { !it.canScrollVertically(1) } ?: false
+        liveText?.text = if (text.isEmpty()) "Думаю..." else text
+        if (atBottom) chatScrollView?.post { chatScrollView?.fullScroll(View.FOCUS_DOWN) }
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -202,6 +305,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            JarvisCore.onPartial = { text ->
+                runOnUiThread { showPartial(text) }
+            }
+
             JarvisCore.onCommandResult = { ok ->
                 runOnUiThread {
                     sphere?.flash(ok)
@@ -276,7 +383,7 @@ class MainActivity : AppCompatActivity() {
             handleWidgetIntent(intent)
 
             findViewById<View>(R.id.attachPhotoButton)?.setOnClickListener {
-                pickPhotoForChat.launch("image/*")
+                showAttachMenu()
             }
 
             findViewById<View>(R.id.emojiButton)?.setOnClickListener {
@@ -307,6 +414,10 @@ class MainActivity : AppCompatActivity() {
                 "Системы онлайн, сэр. Можете говорить или писать сюда.",
                 isUser = false
             )
+
+            JarvisCore.takeCrashReport(this)?.let {
+                addTextMessageToChat(it, isUser = false)
+            }
 
             chatScrollView?.visibility = View.INVISIBLE
 
