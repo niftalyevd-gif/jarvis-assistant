@@ -218,7 +218,8 @@ jobs:
             -DLLAMA_BUILD_SERVER=OFF \
             -DBUILD_SHARED_LIBS=ON \
             -DGGML_OPENMP=OFF \
-            -DGGML_NATIVE=OFF
+            -DGGML_NATIVE=OFF \
+            -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
           cmake --build build --target llama_jni -j"$(nproc)"
 
           find build -name "libllama_jni.so" -o -name "libllama*.so" -o -name "libggml*.so" \
