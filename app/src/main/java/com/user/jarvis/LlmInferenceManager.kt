@@ -140,6 +140,21 @@ class LlmInferenceManager(
         "Ты опытный Kotlin/Android разработчик. Отвечай по-русски. Назови ошибку и покажи исправление. " +
             "Если ошибки нет, так и скажи."
 
+    fun resetStop() {
+        if (ggufHandle != 0L) LlamaCppBridge.nativeReset()
+    }
+
+    fun stop() {
+        if (ggufHandle != 0L) LlamaCppBridge.nativeStop()
+    }
+
+    /** То, что модель уже успела написать. */
+    fun partial(): String =
+        if (ggufHandle == 0L) "" else String(LlamaCppBridge.nativePartial(), Charsets.UTF_8)
+            .trimEnd('\uFFFD')
+            .replace(Regex("(?s)<think>.*?(</think>|$)"), "")
+            .trim()
+
     private fun ggufGenerate(system: String, user: String, maxTokens: Int, temperature: Float): String =
         String(
             LlamaCppBridge.nativeGenerate(ggufHandle, system, user, maxTokens, temperature, 20),
