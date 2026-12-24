@@ -749,6 +749,12 @@ class JarvisListeningService : Service() {
             val eventsBefore = JarvisUiState.eventCounter
             val hit = detectWake(pcm)
             if (hit == null) {
+                // Vosk слова не узнал: перепроверяем GigaAM
+                val command = gigaWake(pcm)
+                if (command != null) {
+                    handleWakeCommand(command, pcm)
+                    return
+                }
                 // Если detectWake сам не назвал причину, показываем, что это была речь без «Атлас»
                 if (JarvisUiState.eventCounter == eventsBefore) {
                     if (JarvisUiState.diagnosticsOpen) {
@@ -776,32 +782,7 @@ class JarvisListeningService : Service() {
             }
 
             // Команда сказана в той же фразе: «Атлас, открой ватсап»
-            val rest = cleanCommand(decodeCommand(pcm, hit.commandFrom))
-            fileLog("Слово активации услышано. Понял команду: «$rest»")
-            if (rest.isNotBlank()) JarvisUiState.setRecognized(rest, true)
-
-            if (rest.isBlank()) {
-                // Одно слово «Атлас»: фраза должна быть короткой
-                val seconds = pcm.size / SAMPLE_RATE_F
-                if (seconds > WAKE_ONLY_MAX_SEC) {
-                    dbg("Одно «Атлас», но фраза слишком длинная ($seconds с), игнорирую")
-                    return
-                }
-                enterAwait(null)
-                return
-            }
-            if (rest.split(" ").size > MAX_COMMAND_WORDS) {
-                dbg("Слишком длинная фраза после «Атлас», игнорирую")
-                return
-            }
-            if (MESSAGES_VIA_GOOGLE && !GigaAm.ready && looksLikeMessageCommand(rest)) {
-                enterAwait(
-                    if (Personality.rudeModeEnabled) "Давай ещё раз, внятно."
-                    else "Слушаю, сэр. Продиктуйте сообщение целиком."
-                )
-                return
-            }
-            dispatch(rest)
+            handleWakeCommand(cleanCommand(decodeCommand(pcm, hit.commandFrom)), pcm)
         } catch (e: Throwable) {
             CrashLogger.log("ОШИБКА РАСПОЗНАВАНИЯ ФРАЗЫ", e)
         }
@@ -925,6 +906,45 @@ class JarvisListeningService : Service() {
             )
         }
         return null
+    }
+
+    // Команда после «Атлас»; пустая строка — сказали только «Атлас»
+    private fun handleWakeCommand(rest: String, pcm: ShortArray) {
+        fileLog("Слово активации услышано. Понял команду: «$rest»")
+        if (rest.isNotBlank()) JarvisUiState.setRecognized(rest, true)
+
+        if (rest.isBlank()) {
+            // Одно слово «Атлас»: фраза должна быть короткой
+            val seconds = pcm.size / SAMPLE_RATE_F
+            if (seconds > WAKE_ONLY_MAX_SEC) {
+                dbg("Одно «Атлас», но фраза слишком длинная ($seconds с), игнорирую")
+                return
+            }
+            enterAwait(null)
+            return
+        }
+        if (rest.split(" ").size > MAX_COMMAND_WORDS) {
+            dbg("Слишком длинная фраза после «Атлас», игнорирую")
+            return
+        }
+        if (MESSAGES_VIA_GOOGLE && !GigaAm.ready && looksLikeMessageCommand(rest)) {
+            enterAwait(
+                if (Personality.rudeModeEnabled) "Давай ещё раз, внятно."
+                else "Слушаю, сэр. Продиктуйте сообщение целиком."
+            )
+            return
+        }
+        dispatch(rest)
+    }
+
+    // null — GigaAM не услышал «Атлас» в начале; иначе команда после него
+    private fun gigaWake(pcm: ShortArray): String? {
+        // длинные куски разговора не проверяем, чтобы не сажать батарею
+        if (pcm.size > SAMPLE_RATE_INT * 10) return null
+        val words = GigaAm.recognize(pcm, 0)?.split(" ")?.filter { it.isNotBlank() } ?: return null
+        val first = words.firstOrNull() ?: return null
+        val heard = isWakeLike(first) || (words.size > 1 && wakeLike.matches(first + words[1]))
+        return if (heard) cleanCommand(words.joinToString(" ")) else null
     }
 
     // Команду слушает GigaAM, а если его нет — большой словарь Vosk
