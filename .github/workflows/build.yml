@@ -92,6 +92,8 @@ jobs:
           #include <cstring>
           #include <string>
           #include <vector>
+          #include <atomic>
+          #include <mutex>
           #include "llama.h"
 
           struct LlamaState {
@@ -126,10 +128,32 @@ jobs:
               return reinterpret_cast<jlong>(state);
           }
 
+          static std::atomic<bool> g_stop{false};
+          static std::mutex g_mutex;
+          static std::string g_partial;
+
+          static bool shouldAbort(void*) { return g_stop.load(); }
+
+          extern "C" JNIEXPORT void JNICALL
+          Java_com_user_jarvis_LlamaCppBridge_nativeStop(JNIEnv*, jobject) { g_stop = true; }
+
+          extern "C" JNIEXPORT void JNICALL
+          Java_com_user_jarvis_LlamaCppBridge_nativeReset(JNIEnv*, jobject) {
+              g_stop = false;
+              std::lock_guard<std::mutex> lock(g_mutex);
+              g_partial.clear();
+          }
+
           static jbyteArray toBytes(JNIEnv* env, const std::string& s) {
               jbyteArray arr = env->NewByteArray((jsize) s.size());
               env->SetByteArrayRegion(arr, 0, (jsize) s.size(), reinterpret_cast<const jbyte*>(s.data()));
               return arr;
+          }
+
+          extern "C" JNIEXPORT jbyteArray JNICALL
+          Java_com_user_jarvis_LlamaCppBridge_nativePartial(JNIEnv* env, jobject) {
+              std::lock_guard<std::mutex> lock(g_mutex);
+              return toBytes(env, g_partial);
           }
 
           extern "C" JNIEXPORT jbyteArray JNICALL
@@ -163,6 +187,8 @@ jobs:
               tokens.resize(n_tokens);
 
               llama_memory_clear(llama_get_memory(state->ctx), true);
+              llama_set_abort_callback(state->ctx, shouldAbort, nullptr);
+              if (g_stop.load()) return toBytes(env, "");
               llama_batch batch = llama_batch_get_one(tokens.data(), tokens.size());
               if (llama_decode(state->ctx, batch) != 0) return toBytes(env, "");
 
@@ -173,13 +199,17 @@ jobs:
               llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
               std::string output;
-              for (int i = 0; i < maxTokens; ++i) {
+              for (int i = 0; i < maxTokens && !g_stop.load(); ++i) {
                   llama_token id = llama_sampler_sample(smpl, state->ctx, -1);
                   if (llama_vocab_is_eog(vocab, id)) break;
 
                   char buf[256];
                   int n = llama_token_to_piece(vocab, id, buf, sizeof(buf), 0, true);
                   if (n > 0) output.append(buf, n);
+                  {
+                      std::lock_guard<std::mutex> lock(g_mutex);
+                      g_partial = output;
+                  }
 
                   batch = llama_batch_get_one(&id, 1);
                   if (llama_decode(state->ctx, batch) != 0) break;
