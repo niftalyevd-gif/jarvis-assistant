@@ -51,6 +51,7 @@ object JarvisCore {
     fun init(context: Context) {
         val appContext = context.applicationContext
         appContextRef = appContext
+        setCrashHandler(appContext)
         OfflineDialogEngine.init(appContext)
         MemoryManager.init(appContext)
         if (tts == null) {
@@ -125,23 +126,113 @@ object JarvisCore {
         loadModel(announce = true)
     }
 
-    /** Пока модель думает, раз в минуту обновляет «Думаю... N мин» вверху экрана. */
-    private suspend fun <T> withTimer(block: suspend () -> T): T = coroutineScope {
+    /** Живой ответ в чате: текст по мере генерации, null — убрать. */
+    var onPartial: ((String?) -> Unit)? = null
+
+    @Volatile
+    private var thinking = false
+
+    @Volatile
+    private var stopRequested = false
+
+    fun stopThinking() {
+        if (!thinking) return
+        stopRequested = true
+        llm?.stop()
+        updateStatus("Останавливаю...")
+    }
+
+    private fun taskPrefs() = appContextRef?.getSharedPreferences("atlas_crash", Context.MODE_PRIVATE)
+
+    /** Пока модель думает: время вверху экрана и растущий ответ в чате. */
+    private suspend fun <T> withTimer(task: String, block: suspend () -> T): T = coroutineScope {
+        thinking = true
+        stopRequested = false
+        llm?.resetStop()
+        taskPrefs()?.edit()?.putString("pending", task)?.commit()
         updateStatus("Думаю...")
+        mainHandler.post { onPartial?.invoke("") }
         val timer = launch {
-            var minutes = 0
+            val started = System.currentTimeMillis()
+            var shown = 0L
             while (true) {
-                delay(60_000L)
-                minutes++
-                updateStatus("Думаю... $minutes мин")
+                delay(1_000L)
+                val minutes = (System.currentTimeMillis() - started) / 60_000L
+                if (minutes > shown && !stopRequested) {
+                    shown = minutes
+                    updateStatus("Думаю... $minutes мин")
+                }
+                val text = llm?.partial().orEmpty()
+                mainHandler.post { onPartial?.invoke(text) }
             }
         }
         try {
             block()
         } finally {
             timer.cancel()
+            mainHandler.post { onPartial?.invoke(null) }
+            taskPrefs()?.edit()?.remove("pending")?.apply()
+            thinking = false
             updateStatus("Атлас готов")
         }
+    }
+
+    /** Что случилось в прошлый раз, если приложение упало. Сообщает один раз. */
+    fun takeCrashReport(context: Context): String? {
+        val prefs = context.getSharedPreferences("atlas_crash", Context.MODE_PRIVATE)
+        val pending = if (thinking) null else prefs.getString("pending", null)
+        val javaError = prefs.getString("java_error", null)
+        var reason: String? = null
+
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val last = am.getHistoricalProcessExitReasons(context.packageName, 0, 1).firstOrNull()
+                if (last != null && last.timestamp > prefs.getLong("seen_exit", 0L)) {
+                    prefs.edit().putLong("seen_exit", last.timestamp).apply()
+                    reason = when (last.reason) {
+                        android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "не хватило памяти"
+                        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "упала библиотека модели (llama.cpp)"
+                        android.app.ApplicationExitInfo.REASON_CRASH -> "ошибка в коде приложения"
+                        android.app.ApplicationExitInfo.REASON_ANR -> "приложение зависло"
+                        else -> if (pending != null) "система или пользователь закрыли приложение" else null
+                    }
+                }
+            } catch (e: Throwable) {
+                CrashLogger.log("ОШИБКА ОТЧЁТА О СБОЕ", e)
+            }
+        }
+
+        prefs.edit().remove("java_error").apply()
+        if (!thinking) prefs.edit().remove("pending").apply()
+        if (reason == null && pending == null && javaError == null) return null
+
+        return buildString {
+            append("В прошлый раз Атлас закрылся.")
+            if (reason != null) append("\nПричина: $reason.")
+            if (pending != null) append("\nВ это время: $pending.")
+            if (javaError != null) append("\nОшибка: $javaError")
+        }
+    }
+
+    @Volatile
+    private var crashHandlerSet = false
+
+    private fun setCrashHandler(context: Context) {
+        if (crashHandlerSet) return
+        crashHandlerSet = true
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            CrashLogger.log("ВЫЛЕТ ПРИЛОЖЕНИЯ", error)
+            context.getSharedPreferences("atlas_crash", Context.MODE_PRIVATE)
+                .edit().putString("java_error", error.toString().take(300)).commit()
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    /** Файл, прикреплённый через «+». */
+    fun reviewFile(name: String, text: String) {
+        askModelAboutCode("Найди ошибки в файле $name:\n$text")
     }
 
     private fun askModelAboutCode(text: String) {
@@ -150,10 +241,17 @@ object JarvisCore {
             replyAndSpeak(modelState)
             return
         }
+        if (thinking) {
+            replyAndSpeak("Я ещё думаю над прошлым вопросом. Нажмите «Стоп», чтобы прервать.")
+            return
+        }
+        thinking = true
         replyAndSpeak("Смотрю код, это займёт время.")
         scope.launch {
-            val answer = withTimer { model.replyCodeReview(text) }
-            if (answer == null) {
+            val answer = withTimer("проверка кода") { model.replyCodeReview(text) }
+            if (stopRequested) {
+                postChat(if (answer == null) "Остановил." else "$answer\n\n(остановлено)")
+            } else if (answer == null) {
                 replyAndSpeak(model.lastError)
             } else {
                 // длинный код только в чат, вслух не читаем
@@ -214,6 +312,10 @@ object JarvisCore {
         val lower = trimmed.lowercase().replace('ё', 'е')
         updateStatus(trimmed)
 
+        if (thinking && (lower == "стоп" || lower == "хватит" || lower == "отмена")) {
+            stopThinking()
+            return
+        }
         if (lower == "подключи модель") {
             connectModel()
             return
@@ -428,10 +530,13 @@ object JarvisCore {
                         else -> unknownCommandReply(lower, rudeMode)
                     }
                     val model = llm
-                    if (model != null && model.isReady) {
-                        updateStatus("Думаю...")
+                    if (model != null && model.isReady && thinking) {
+                        replyAndSpeak("Я ещё думаю над прошлым вопросом. Нажмите «Стоп», чтобы прервать.")
+                    } else if (model != null && model.isReady) {
+                        thinking = true
                         scope.launch {
-                            val answer = withTimer { model.reply(trimmed) } ?: baseReply
+                            val result = withTimer("ответ на вопрос") { model.reply(trimmed) }
+                            val answer = if (stopRequested) result ?: "Остановил." else result ?: baseReply
                             SmallTalk.remember(answer)
                             replyAndSpeak(combineInterrupt(interrupted, answer))
                         }
