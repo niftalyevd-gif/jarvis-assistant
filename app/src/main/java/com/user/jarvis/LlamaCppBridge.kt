@@ -35,5 +35,11 @@ object LlamaCppBridge {
         topK: Int
     ): ByteArray
 
+    external fun nativeStop()
+
+    external fun nativeReset()
+
+    external fun nativePartial(): ByteArray
+
     external fun nativeFree(handle: Long)
 }
