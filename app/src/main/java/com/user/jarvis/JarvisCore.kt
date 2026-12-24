@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -123,6 +125,24 @@ object JarvisCore {
         loadModel(announce = true)
     }
 
+    /** Пока модель думает, раз в минуту обновляет «Думаю... N мин» вверху экрана. */
+    private suspend fun <T> withTimer(block: suspend () -> T): T = coroutineScope {
+        updateStatus("Думаю...")
+        val timer = launch {
+            var minutes = 0
+            while (true) {
+                delay(60_000L)
+                minutes++
+                updateStatus("Думаю... $minutes мин")
+            }
+        }
+        try {
+            block()
+        } finally {
+            timer.cancel()
+        }
+    }
+
     private fun askModelAboutCode(text: String) {
         val model = llm
         if (model == null || !model.isReady) {
@@ -131,7 +151,7 @@ object JarvisCore {
         }
         replyAndSpeak("Смотрю код, это займёт время.")
         scope.launch {
-            val answer = model.replyCodeReview(text)
+            val answer = withTimer { model.replyCodeReview(text) }
             if (answer == null) {
                 replyAndSpeak(model.lastError)
             } else {
@@ -410,7 +430,7 @@ object JarvisCore {
                     if (model != null && model.isReady) {
                         updateStatus("Думаю...")
                         scope.launch {
-                            val answer = model.reply(trimmed) ?: baseReply
+                            val answer = withTimer { model.reply(trimmed) } ?: baseReply
                             SmallTalk.remember(answer)
                             replyAndSpeak(combineInterrupt(interrupted, answer))
                         }
