@@ -34,7 +34,7 @@ class LlmInferenceManager(
         private const val GGUF_CHAT_TOKENS = 160
         private const val MAX_CODE_CHARS = 5_000
         private const val GGUF_CTX_SIZE = 4096
-        private const val GGUF_MAX_CODE_TOKENS = 700
+        private const val GGUF_MAX_CODE_TOKENS = 1500
     }
 
     suspend fun initAsync() = withContext(Dispatchers.IO) {
@@ -145,6 +145,9 @@ class LlmInferenceManager(
             LlamaCppBridge.nativeGenerate(ggufHandle, system, user, maxTokens, temperature, 20),
             Charsets.UTF_8
         )
+            // убираем служебные «размышления» модели
+            .replace(Regex("(?s)<think>.*?(</think>|$)"), "")
+            .trim()
 
     private fun generate(engine: LlmInference, prompt: String): String {
         val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
