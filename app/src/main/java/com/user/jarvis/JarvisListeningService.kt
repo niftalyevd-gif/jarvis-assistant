@@ -308,6 +308,7 @@ class JarvisListeningService : Service() {
                 }
 
                 startAudioLoop()
+                GigaAm.prepare(applicationContext)
             } catch (e: Throwable) {
                 CrashLogger.log("ОШИБКА ЗАГРУЗКИ МОДЕЛИ VOSK", e)
                 JarvisUiState.serviceStatus = "Ошибка загрузки модели, выключи и включи фон"
@@ -735,8 +736,8 @@ class JarvisListeningService : Service() {
 
             // Google был недоступен: ждём команду через Vosk, слово «Атлас» повторять не нужно
             if (state == State.AWAIT && now <= awaitDeadline) {
-                val text = cleanCommand(decodeFull(pcm, 0))
-                dbg("Команда после ожидания (Vosk): «$text»")
+                val text = cleanCommand(decodeCommand(pcm, 0))
+                dbg("Команда после ожидания: «$text»")
                 if (text.isBlank()) return
                 if (text.split(" ").size > MAX_COMMAND_WORDS) return
                 state = State.WAKE
@@ -775,8 +776,8 @@ class JarvisListeningService : Service() {
             }
 
             // Команда сказана в той же фразе: «Атлас, открой ватсап»
-            val rest = cleanCommand(decodeFull(pcm, hit.commandFrom))
-            fileLog("Слово активации услышано. Vosk понял команду: «$rest»")
+            val rest = cleanCommand(decodeCommand(pcm, hit.commandFrom))
+            fileLog("Слово активации услышано. Понял команду: «$rest»")
             if (rest.isNotBlank()) JarvisUiState.setRecognized(rest, true)
 
             if (rest.isBlank()) {
@@ -793,7 +794,7 @@ class JarvisListeningService : Service() {
                 dbg("Слишком длинная фраза после «Атлас», игнорирую")
                 return
             }
-            if (MESSAGES_VIA_GOOGLE && looksLikeMessageCommand(rest)) {
+            if (MESSAGES_VIA_GOOGLE && !GigaAm.ready && looksLikeMessageCommand(rest)) {
                 enterAwait(
                     if (Personality.rudeModeEnabled) "Давай ещё раз, внятно."
                     else "Слушаю, сэр. Продиктуйте сообщение целиком."
@@ -926,6 +927,10 @@ class JarvisListeningService : Service() {
         return null
     }
 
+    // Команду слушает GigaAM, а если его нет — большой словарь Vosk
+    private fun decodeCommand(pcm: ShortArray, from: Int): String =
+        GigaAm.recognize(pcm, from) ?: decodeFull(pcm, from)
+
     // Проход 2: полный словарь, распознаём всё, что идёт после слова «Атлас»
     private fun decodeFull(pcm: ShortArray, from: Int): String {
         val rec = fullRec ?: return ""
@@ -980,7 +985,7 @@ class JarvisListeningService : Service() {
         val ack = message ?: if (Personality.rudeModeEnabled) "Ну?" else "Да, сэр?"
         val now = System.currentTimeMillis()
 
-        if (USE_GOOGLE_FOR_COMMANDS && googleAvailable()) {
+        if (USE_GOOGLE_FOR_COMMANDS && !GigaAm.ready && googleAvailable()) {
             // Микрофон освобождаем для Google, пока Атлас говорит и пока Google слушает
             deafUntil = now + ACK_DEAF_MS
             state = State.WAKE
