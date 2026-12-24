@@ -140,6 +140,7 @@ object JarvisCore {
             block()
         } finally {
             timer.cancel()
+            updateStatus("Атлас готов")
         }
     }
 
