@@ -278,6 +278,11 @@ object JarvisCore {
 
     fun hasVoice(): Boolean = tts != null
 
+    fun isSpeaking(): Boolean = tts?.isSpeaking() == true
+
+    /** Думает или говорит. */
+    fun isBusy(): Boolean = thinking || isSpeaking()
+
     fun speakOnly(text: String) {
         tts?.speak(text)
     }
@@ -314,6 +319,10 @@ object JarvisCore {
 
         if (thinking && (lower == "стоп" || lower == "хватит" || lower == "отмена")) {
             stopThinking()
+            return
+        }
+        if (isSpeaking() && (lower == "стоп" || lower == "хватит")) {
+            stopSpeaking()
             return
         }
         if (lower == "подключи модель") {
