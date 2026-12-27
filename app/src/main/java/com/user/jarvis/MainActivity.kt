@@ -248,6 +248,15 @@ class MainActivity : AppCompatActivity() {
 
         try {
             setContentView(R.layout.activity_main)
+            addContentView(
+                android.widget.Button(this).apply {
+                    text = "🎙 Разговор"
+                    setOnClickListener {
+                        startActivity(android.content.Intent(this@MainActivity, VoiceChatActivity::class.java))
+                    }
+                },
+                android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL)
+            )
 
             statusText = findViewById(R.id.statusText)
             batteryText = findViewById(R.id.batteryText)
