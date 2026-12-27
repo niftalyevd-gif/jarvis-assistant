@@ -385,6 +385,12 @@ class TextToSpeechManager(context: Context) {
         if (current.isNotEmpty()) result.add(current.toString())
         return result
     }
+    @Volatile
+    private var localBusy = false
+
+    fun isSpeaking(): Boolean =
+        localBusy || try { rhTts?.isSpeaking == true } catch (_: Throwable) { false }
+
     fun speak(text: String, languageTag: String = "ru-RU") {
         val prepared = prepare(text)
         if (prepared.isBlank()) return
@@ -406,6 +412,7 @@ class TextToSpeechManager(context: Context) {
             }
         }
 
+        localBusy = true
         executor.execute {
             try {
                 if (currentGeneration != generation.get()) return@execute
@@ -434,6 +441,7 @@ class TextToSpeechManager(context: Context) {
                 saveTtsLog("Ошибка речи: ${e.message}", e)
             } finally {
                 if (currentGeneration == generation.get()) {
+                    localBusy = false
                     abandonAudioFocus()
                 }
             }
@@ -505,6 +513,7 @@ class TextToSpeechManager(context: Context) {
 
     fun stop() {
         generation.incrementAndGet()
+        localBusy = false
         try {
             rhTts?.stop()
         } catch (_: Exception) {
