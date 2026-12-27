@@ -94,6 +94,14 @@ class JarvisListeningService : Service() {
 
     private var voice: VoiceRecognitionManager? = null
 
+    // Режим продолжения: до этого момента команды принимаются без «Атлас»
+    @Volatile
+    private var followUntil = 0L
+
+    // Когда Атлас последний раз думал или говорил
+    @Volatile
+    private var lastBusyAt = 0L
+
     // Не даёт процессору заснуть при выключенном экране (без этого HiOS/Tecno усыпляет прослушивание)
     private var wakeLock: PowerManager.WakeLock? = null
     private val googleTimeout = Runnable { finishGoogle(null) }
@@ -102,6 +110,13 @@ class JarvisListeningService : Service() {
         /** true, если сервис остановил сам пользователь (кнопка, «Атлас, выключись»). Тогда не перезапускаем. */
         @Volatile
         var stoppedByUser = false
+
+        /** true, пока открыт разговорный режим: фон отдаёт ему микрофон. */
+        @Volatile
+        var voiceChatActive = false
+
+        private const val FOLLOW_MS = 10000L
+        private val followStop = setOf("все", "всё", "спасибо", "отбой", "хватит", "все спасибо", "всё спасибо")
 
         private const val RESTART_DELAY_MS = 2500L
 
@@ -580,7 +595,8 @@ class JarvisListeningService : Service() {
         try {
             while (running) {
                 // Пока Google слушает команду, микрофон отдаём ему
-                if (micPaused) {
+                if (micPaused || voiceChatActive) {
+                    followUntil = 0L
                     if (record != null) {
                         closeMic(record)
                         record = null
@@ -627,6 +643,21 @@ class JarvisListeningService : Service() {
                 if (n == 0) continue
 
                 val chunk = buf.copyOf(n)
+
+                // Окно разговора начинает отсчёт только после того, как Атлас договорил
+                val t = System.currentTimeMillis()
+                if (JarvisCore.isBusy()) {
+                    lastBusyAt = t
+                    if (followUntil > 0L) followUntil = t + FOLLOW_MS
+                }
+                if (followUntil > 0L) {
+                    if (t > followUntil) {
+                        followUntil = 0L
+                        JarvisUiState.serviceStatus = "Слушаю: жду слово «Атлас»"
+                    } else {
+                        JarvisUiState.serviceStatus = "Слушаю, можно без «Атлас»"
+                    }
+                }
                 val level = rms(chunk)
 
                 // Android 12 отдаёт чистые нули, если микрофон занят другим приложением или звонком.
@@ -745,6 +776,27 @@ class JarvisListeningService : Service() {
                 return
             }
             state = State.WAKE
+
+            // Продолжение разговора: слово «Атлас» не нужно
+            if (startedAt <= followUntil) {
+                if (startedAt + 100 < lastBusyAt || JarvisCore.isSpeaking()) {
+                    // это голос самого Атласа; «Атлас, стоп» проверяем обычным путём ниже
+                } else if (rms(pcm) >= minWakeRmsNow() * 0.6) {
+                    val text = cleanCommand(decodeCommand(pcm, 0))
+                    if (text in followStop) {
+                        followUntil = 0L
+                        JarvisUiState.serviceStatus = "Слушаю: жду слово «Атлас»"
+                        return
+                    }
+                    if (text.isNotBlank() && text.split(" ").size <= MAX_COMMAND_WORDS) {
+                        dbg("Продолжение разговора: «$text»")
+                        dispatch(text)
+                    }
+                    return
+                } else {
+                    return
+                }
+            }
 
             val eventsBefore = JarvisUiState.eventCounter
             val hit = detectWake(pcm)
@@ -1082,6 +1134,7 @@ class JarvisListeningService : Service() {
 
     private fun dispatch(text: String) {
         deafUntil = System.currentTimeMillis() + AFTER_COMMAND_DEAF_MS
+        followUntil = System.currentTimeMillis() + FOLLOW_MS
         JarvisUiState.log(JarvisUiState.Kind.OK, "Команда: " + text.removePrefix("__INTERRUPTED__").trim())
         mainHandler.post {
             if (running) JarvisCore.handleCommand(text)
